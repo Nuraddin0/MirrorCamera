@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
+using MirrorCamera.App.Services;
 using MirrorCamera.Core.Contracts;
 using MirrorCamera.Core.Models;
 
@@ -38,6 +39,8 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
     private DispatcherTimer? _statusPollTimer;
     private DispatcherTimer? _toastDismissTimer;
+    private DispatcherTimer? _resourceTimer;
+    private SystemResourceMonitor? _resourceMonitor;
 
     public MainViewModel(
         ICameraCaptureService cameraService,
@@ -272,6 +275,13 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     {
         get => _fpsLatencyPillText;
         private set => SetProperty(ref _fpsLatencyPillText, value);
+    }
+
+    private string _systemCostPillText = "CPU -- · GPU --";
+    public string SystemCostPillText
+    {
+        get => _systemCostPillText;
+        private set => SetProperty(ref _systemCostPillText, value);
     }
 
     private string _micStatusPillText = "Mic Off";
@@ -1015,6 +1025,16 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             }, Application.Current.Dispatcher);
             _statusPollTimer.Start();
 
+            _resourceMonitor = new SystemResourceMonitor();
+            _resourceTimer = new DispatcherTimer(TimeSpan.FromSeconds(1.0), DispatcherPriority.Background, (_, _) =>
+            {
+                if (_resourceMonitor is null || _disposed) return;
+                (double cpu, double? gpu) = _resourceMonitor.Sample();
+                string gpuStr = gpu.HasValue ? $"{gpu.Value:F0}%" : "--";
+                SystemCostPillText = $"CPU {cpu:F0}% · GPU {gpuStr}";
+            }, Application.Current.Dispatcher);
+            _resourceTimer.Start();
+
             SyncTrayState();
         }
         catch (Exception ex)
@@ -1623,8 +1643,8 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             else if (IsVCamStreaming)
             {
                 VCamPillText = consumers > 0
-                    ? $"Virtual Cam Live ({consumers})"
-                    : "Virtual Cam Live";
+                    ? $"VCam Live ({consumers})"
+                    : "VCam Live";
                 VCamHeroTitle = "Active — Ready for Zoom & Teams";
                 VCamHeroSubtitle = consumers > 0
                     ? $"Currently streaming to {consumers} connected app{(consumers == 1 ? "" : "s")}."
@@ -1819,6 +1839,8 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
         _statusPollTimer?.Stop();
         _toastDismissTimer?.Stop();
+        _resourceTimer?.Stop();
+        _resourceMonitor?.Dispose();
         _pipeline.FrameRendered -= OnPipelineFrameRendered;
         _audioService.MeterUpdated -= OnAudioMeterUpdated;
 

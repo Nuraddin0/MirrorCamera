@@ -27,7 +27,7 @@
                 Background="{StaticResource BgSurfaceBrush}"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="14,0">
+                Padding="10,0">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -38,32 +38,39 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Brand Identity -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
                     <Image Source="pack://application:,,,/Assets/MirrorCamera_256.png"
-                           Width="30"
-                           Height="30"
+                           Width="26"
+                           Height="26"
                            RenderOptions.BitmapScalingMode="HighQuality"
-                           Margin="0,0,9,0" />
+                           Margin="0,0,7,0" />
                     <TextBlock Text="MirrorCamera"
-                               FontSize="15.5"
+                               FontSize="14.5"
                                FontWeight="Bold"
                                VerticalAlignment="Center"
                                Foreground="{StaticResource TextPrimaryBrush}" />
                 </StackPanel>
 
-                <!-- Camera Source Picker -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                    <ComboBox Width="220"
+                <!-- Camera Source & Quality Picker -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <ComboBox Width="150"
                               Style="{StaticResource StudioComboBoxStyle}"
                               ItemsSource="{Binding Cameras}"
                               SelectedItem="{Binding SelectedCamera}"
                               ItemTemplate="{StaticResource EllipsisNameItemTemplate}"
                               ToolTip="Select Camera" />
-                    <Button Margin="6,0,0,0"
+                    <ComboBox Width="156"
+                              Margin="4,0,0,0"
+                              Style="{StaticResource StudioComboBoxStyle}"
+                              ItemsSource="{Binding AvailableCapabilities}"
+                              SelectedItem="{Binding SelectedCapability}"
+                              ItemTemplate="{StaticResource EllipsisLabelItemTemplate}"
+                              ToolTip="Camera Resolution &amp; Frame Rate" />
+                    <Button Margin="4,0,0,0"
                             Style="{StaticResource StudioIconButtonStyle}"
                             Command="{Binding RefreshDevicesCommand}"
                             ToolTip="Refresh Cameras &amp; Microphones">
-                        <Viewbox Width="14" Height="14">
+                        <Viewbox Width="13.5" Height="13.5">
                             <Path Data="{StaticResource IconRefresh}" Fill="{StaticResource TextSecondaryBrush}" />
                         </Viewbox>
                     </Button>
@@ -71,58 +78,81 @@
 
                 <!-- Presets / Profiles Group -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Width="1" Height="20" Background="{StaticResource BorderSubtleBrush}" Margin="0,0,12,0" />
-                    <TextBlock Text="Preset" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,7,0" />
-                    <ComboBox Width="162"
+                    <Border Width="1" Height="20" Background="{StaticResource BorderSubtleBrush}" Margin="0,0,8,0" />
+                    <ComboBox Width="124"
                               Style="{StaticResource StudioComboBoxStyle}"
                               ItemsSource="{Binding Profiles}"
                               SelectedItem="{Binding SelectedProfile}"
                               ItemTemplate="{StaticResource EllipsisNameItemTemplate}"
                               ToolTip="Choose Look Preset" />
-                    <Button Margin="6,0,0,0"
+                    <Button Margin="4,0,0,0"
                             Style="{StaticResource StudioIconButtonStyle}"
                             Command="{Binding OpenSavePresetCommand}"
                             ToolTip="Save Current Look as Preset">
-                        <Viewbox Width="13.5" Height="13.5">
+                        <Viewbox Width="13" Height="13">
                             <Path Data="{StaticResource IconSave}" Fill="{StaticResource TextSecondaryBrush}" />
                         </Viewbox>
                     </Button>
-                    <Button Margin="4,0,0,0"
+                    <Button Margin="3,0,0,0"
                             Style="{StaticResource StudioIconButtonStyle}"
                             Command="{Binding DeleteSelectedPresetCommand}"
                             ToolTip="Delete Custom Preset">
-                        <Viewbox Width="13.5" Height="13.5">
+                        <Viewbox Width="13" Height="13">
                             <Path Data="{StaticResource IconTrash}" Fill="{StaticResource TextSecondaryBrush}" />
                         </Viewbox>
                     </Button>
-                    <Button Margin="4,0,0,0"
+                    <Button Margin="3,0,0,0"
                             Style="{StaticResource StudioIconButtonStyle}"
                             Command="{Binding ResetAllEffectsCommand}"
                             ToolTip="Reset All Controls to Default">
-                        <Viewbox Width="13.5" Height="13.5">
+                        <Viewbox Width="13" Height="13">
                             <Path Data="{StaticResource IconReset}" Fill="{StaticResource TextSecondaryBrush}" />
                         </Viewbox>
                     </Button>
                 </StackPanel>
 
-                <!-- Right Status Pills & Virtual Camera Switch -->
+                <!-- Right Live Telemetry, System Cost & Virtual Camera Switch -->
                 <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Live FPS & Latency Pill -->
+                    <Border Background="{StaticResource BgCardBrush}"
+                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="7,4"
+                            Margin="0,0,5,0"
+                            VerticalAlignment="Center"
+                            ToolTip="Live camera output frame rate and processing latency">
+                        <TextBlock Text="{Binding FpsLatencyPillText}" FontFamily="{StaticResource FontMono}" FontSize="10.5" Foreground="{StaticResource TextPrimaryBrush}" />
+                    </Border>
+
+                    <!-- Real-Time App CPU & GPU Cost Pill -->
+                    <Border Background="{StaticResource BgCardBrush}"
+                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="7,4"
+                            Margin="0,0,5,0"
+                            VerticalAlignment="Center"
+                            ToolTip="MirrorCamera's real-time CPU &amp; GPU usage added to your system">
+                        <TextBlock Text="{Binding SystemCostPillText}" FontFamily="{StaticResource FontMono}" FontSize="10.5" Foreground="{StaticResource AccentHoverBrush}" />
+                    </Border>
+
                     <!-- Mic Status Pill -->
                     <Button Style="{StaticResource StudioButtonStyle}"
-                            Padding="10,5"
-                            Margin="0,0,8,0"
+                            Padding="7,4"
+                            Margin="0,0,5,0"
                             Command="{Binding JumpToMicTabCommand}"
                             ToolTip="Open Microphone Noise Removal Settings">
                         <StackPanel Orientation="Horizontal">
-                            <Viewbox Width="13" Height="13" Margin="0,0,6,0">
+                            <Viewbox Width="12" Height="12" Margin="0,0,4,0">
                                 <Path Data="{StaticResource IconMic}" Fill="{StaticResource AccentPrimaryBrush}" />
                             </Viewbox>
-                            <TextBlock Text="{Binding MicStatusPillText}" FontSize="12" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding MicStatusPillText}" FontSize="11" FontWeight="SemiBold" />
                         </StackPanel>
                     </Button>
 
                     <!-- Primary Virtual Camera Status Pill + Live Switch -->
-                    <Border CornerRadius="8" Padding="11,5" BorderThickness="1" VerticalAlignment="Center">
+                    <Border CornerRadius="8" Padding="8,4" BorderThickness="1" VerticalAlignment="Center">
                         <Border.Style>
                             <Style TargetType="Border">
                                 <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}" />
@@ -145,7 +175,7 @@
                                 <Button.Template>
                                     <ControlTemplate TargetType="Button">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Ellipse Width="8" Height="8" Margin="0,0,7,0">
+                                            <Ellipse Width="7.5" Height="7.5" Margin="0,0,5,0">
                                                 <Ellipse.Style>
                                                     <Style TargetType="Ellipse">
                                                         <Setter Property="Fill" Value="{StaticResource StatusWarnBrush}" />
@@ -157,7 +187,7 @@
                                                     </Style>
                                                 </Ellipse.Style>
                                             </Ellipse>
-                                            <TextBlock Text="{Binding VCamPillText}" FontSize="12" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,9,0" />
+                                            <TextBlock Text="{Binding VCamPillText}" FontSize="11.5" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,6,0" />
                                         </StackPanel>
                                     </ControlTemplate>
                                 </Button.Template>
@@ -169,11 +199,11 @@
                     </Border>
 
                     <!-- Minimize to System Tray Button -->
-                    <Button Margin="8,0,0,0"
+                    <Button Margin="5,0,0,0"
                             Style="{StaticResource StudioIconButtonStyle}"
                             Command="{Binding MinimizeToTrayCommand}"
                             ToolTip="Minimize to System Tray (Keeps Virtual Camera Running)">
-                        <Viewbox Width="14.5" Height="14.5">
+                        <Viewbox Width="14" Height="14">
                             <Path Data="{StaticResource IconMinimizeTrayArrow}" Fill="{StaticResource TextSecondaryBrush}" />
                         </Viewbox>
                     </Button>
@@ -683,17 +713,6 @@
                                             <TextBlock Text="{Binding PanY, StringFormat={}{0:+0.00;-0.00;0.00}}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
                                         </DockPanel>
                                         <Slider Style="{StaticResource StudioSliderStyle}" Minimum="-1.0" Maximum="1.0" Value="{Binding PanY}" Tag="0.0" MouseDoubleClick="OnSliderDoubleClickReset" />
-                                    </StackPanel>
-                                </Border>
-
-                                <!-- Camera Resolution Card -->
-                                <Border Style="{StaticResource StudioCardStyle}">
-                                    <StackPanel>
-                                        <TextBlock Text="Camera Quality" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6" />
-                                        <ComboBox Style="{StaticResource StudioComboBoxStyle}"
-                                                  ItemsSource="{Binding AvailableCapabilities}"
-                                                  SelectedItem="{Binding SelectedCapability}"
-                                                  ItemTemplate="{StaticResource EllipsisLabelItemTemplate}" />
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
