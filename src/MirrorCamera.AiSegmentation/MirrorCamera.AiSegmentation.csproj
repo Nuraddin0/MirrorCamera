@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>MirrorCamera.AiSegmentation</RootNamespace>
+    <AssemblyName>MirrorCamera.AiSegmentation</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- CRITICAL: Reference ONLY Microsoft.ML.OnnxRuntime.DirectML (never Microsoft.ML.OnnxRuntime alongside it) -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
+    <PackageReference Include="OpenCvSharp4" Version="4.14.0.20261127" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.14.0.20261127" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MirrorCamera.Core\MirrorCamera.Core.csproj" />
+  </ItemGroup>
+</Project>

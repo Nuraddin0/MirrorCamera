@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>MirrorCamera.VirtualCam</RootNamespace>
+    <AssemblyName>MirrorCamera.VirtualCam</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DirectShowLib.Standard" Version="2.1.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MirrorCamera.Core\MirrorCamera.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\artifacts\native\MirrorCameraVCam.dll"
+             Link="MirrorCameraVCam.dll"
+             CopyToOutputDirectory="PreserveNewest"
+             Condition="Exists('..\..\artifacts\native\MirrorCameraVCam.dll')" />
+  </ItemGroup>
+</Project>

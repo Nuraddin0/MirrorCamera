@@ -1,0 +1,7 @@
+LIBRARY MirrorCameraVCam
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE
+    DllRegisterServer PRIVATE
+    DllUnregisterServer PRIVATE
+    DllInstall PRIVATE

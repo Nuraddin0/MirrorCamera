@@ -1,0 +1,142 @@
+name: Build and Test MirrorCamera
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build Native VCam & .NET 8 App (x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 UCRT64 toolchain
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-binutils
+
+      - name: Build native MirrorCameraVCam.dll & test_vcam.exe
+        shell: pwsh
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expectedGpp = 'C:\msys64\ucrt64\bin\g++.exe'
+          if (-not (Test-Path $expectedGpp)) {
+            $sourceUcrt = Join-Path $env:MSYS2_LOCATION 'ucrt64'
+            if (-not (Test-Path (Join-Path $sourceUcrt 'bin\g++.exe'))) {
+              throw "UCRT64 g++.exe not found under $sourceUcrt"
+            }
+            New-Item -ItemType Directory -Force -Path 'C:\msys64' | Out-Null
+            if (Test-Path 'C:\msys64\ucrt64') {
+              Remove-Item -Recurse -Force 'C:\msys64\ucrt64'
+            }
+            cmd /c mklink /J C:\msys64\ucrt64 "$sourceUcrt"
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to create junction from C:\msys64\ucrt64 to $sourceUcrt"
+            }
+          }
+          & powershell -NoProfile -ExecutionPolicy Bypass -File .\native\MirrorCameraVCam\build_vcam.ps1 -BuildTests
+          if ($LASTEXITCODE -ne 0) {
+            throw "build_vcam.ps1 failed with exit code $LASTEXITCODE"
+          }
+
+      - name: Run native COM / DirectShow verification harness (test_vcam.exe)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\artifacts\native\test_vcam.exe
+          if ($LASTEXITCODE -ne 0) {
+            throw "test_vcam.exe failed with exit code $LASTEXITCODE"
+          }
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore NuGet packages
+        shell: pwsh
+        run: dotnet restore MirrorCamera.sln -r win-x64
+
+      - name: Build MirrorCamera.sln (Release | x64)
+        shell: pwsh
+        run: dotnet build MirrorCamera.sln -c Release -p:Platform=x64 --no-restore
+
+      - name: Run unit & integration tests (dotnet test)
+        shell: pwsh
+        run: >-
+          dotnet test tests/MirrorCamera.Tests/MirrorCamera.Tests.csproj
+          -c Release -p:Platform=x64 --no-build --verbosity normal
+
+      - name: Package Release ZIP artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stageDir = 'artifacts/release/MirrorCamera-win-x64'
+          $zipPath  = 'artifacts/release/MirrorCamera-win-x64.zip'
+
+          if (Test-Path 'artifacts/release') {
+            Remove-Item -Recurse -Force 'artifacts/release'
+          }
+
+          dotnet publish src/MirrorCamera.App/MirrorCamera.App.csproj `
+            -c Release `
+            -p:Platform=x64 `
+            -r win-x64 `
+            --self-contained false `
+            -o $stageDir
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "dotnet publish failed with exit code $LASTEXITCODE"
+          }
+
+          Copy-Item -Force 'artifacts/native/MirrorCameraVCam.dll' (Join-Path $stageDir 'MirrorCameraVCam.dll')
+          Copy-Item -Force 'README.md' (Join-Path $stageDir 'README.md')
+          Copy-Item -Force 'LICENSE' (Join-Path $stageDir 'LICENSE')
+
+          Compress-Archive -Path "$stageDir\*" -DestinationPath $zipPath -Force
+          Get-Item $zipPath | Format-Table Name, Length
+
+      - name: Upload MirrorCamera Release ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: MirrorCamera-win-x64
+          path: artifacts/release/MirrorCamera-win-x64.zip
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: build-and-test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download release ZIP artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: MirrorCamera-win-x64
+          path: release-assets
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/MirrorCamera-win-x64.zip

@@ -1,0 +1,1054 @@
+<Window x:Class="MirrorCamera.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="MirrorCamera"
+        Icon="pack://application:,,,/Assets/MirrorCamera.ico"
+        Width="1340"
+        Height="840"
+        MinWidth="1060"
+        MinHeight="680"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource BgCanvasBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}"
+        FontFamily="{StaticResource FontSans}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="58" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- ============================================================== -->
+        <!-- ZONE 1: CLEAN CLIENT HEADER BAR                                -->
+        <!-- ============================================================== -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BgSurfaceBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="14,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Brand Identity -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+                    <Image Source="pack://application:,,,/Assets/MirrorCamera_256.png"
+                           Width="30"
+                           Height="30"
+                           RenderOptions.BitmapScalingMode="HighQuality"
+                           Margin="0,0,9,0" />
+                    <TextBlock Text="MirrorCamera"
+                               FontSize="15.5"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextPrimaryBrush}" />
+                </StackPanel>
+
+                <!-- Camera Source Picker -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <ComboBox Width="220"
+                              Style="{StaticResource StudioComboBoxStyle}"
+                              ItemsSource="{Binding Cameras}"
+                              SelectedItem="{Binding SelectedCamera}"
+                              ItemTemplate="{StaticResource EllipsisNameItemTemplate}"
+                              ToolTip="Select Camera" />
+                    <Button Margin="6,0,0,0"
+                            Style="{StaticResource StudioIconButtonStyle}"
+                            Command="{Binding RefreshDevicesCommand}"
+                            ToolTip="Refresh Cameras &amp; Microphones">
+                        <Viewbox Width="14" Height="14">
+                            <Path Data="{StaticResource IconRefresh}" Fill="{StaticResource TextSecondaryBrush}" />
+                        </Viewbox>
+                    </Button>
+                </StackPanel>
+
+                <!-- Presets / Profiles Group -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="1" Height="20" Background="{StaticResource BorderSubtleBrush}" Margin="0,0,12,0" />
+                    <TextBlock Text="Preset" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,7,0" />
+                    <ComboBox Width="162"
+                              Style="{StaticResource StudioComboBoxStyle}"
+                              ItemsSource="{Binding Profiles}"
+                              SelectedItem="{Binding SelectedProfile}"
+                              ItemTemplate="{StaticResource EllipsisNameItemTemplate}"
+                              ToolTip="Choose Look Preset" />
+                    <Button Margin="6,0,0,0"
+                            Style="{StaticResource StudioIconButtonStyle}"
+                            Command="{Binding OpenSavePresetCommand}"
+                            ToolTip="Save Current Look as Preset">
+                        <Viewbox Width="13.5" Height="13.5">
+                            <Path Data="{StaticResource IconSave}" Fill="{StaticResource TextSecondaryBrush}" />
+                        </Viewbox>
+                    </Button>
+                    <Button Margin="4,0,0,0"
+                            Style="{StaticResource StudioIconButtonStyle}"
+                            Command="{Binding DeleteSelectedPresetCommand}"
+                            ToolTip="Delete Custom Preset">
+                        <Viewbox Width="13.5" Height="13.5">
+                            <Path Data="{StaticResource IconTrash}" Fill="{StaticResource TextSecondaryBrush}" />
+                        </Viewbox>
+                    </Button>
+                    <Button Margin="4,0,0,0"
+                            Style="{StaticResource StudioIconButtonStyle}"
+                            Command="{Binding ResetAllEffectsCommand}"
+                            ToolTip="Reset All Controls to Default">
+                        <Viewbox Width="13.5" Height="13.5">
+                            <Path Data="{StaticResource IconReset}" Fill="{StaticResource TextSecondaryBrush}" />
+                        </Viewbox>
+                    </Button>
+                </StackPanel>
+
+                <!-- Right Status Pills & Virtual Camera Switch -->
+                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Mic Status Pill -->
+                    <Button Style="{StaticResource StudioButtonStyle}"
+                            Padding="10,5"
+                            Margin="0,0,8,0"
+                            Command="{Binding JumpToMicTabCommand}"
+                            ToolTip="Open Microphone Noise Removal Settings">
+                        <StackPanel Orientation="Horizontal">
+                            <Viewbox Width="13" Height="13" Margin="0,0,6,0">
+                                <Path Data="{StaticResource IconMic}" Fill="{StaticResource AccentPrimaryBrush}" />
+                            </Viewbox>
+                            <TextBlock Text="{Binding MicStatusPillText}" FontSize="12" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Primary Virtual Camera Status Pill + Live Switch -->
+                    <Border CornerRadius="8" Padding="11,5" BorderThickness="1" VerticalAlignment="Center">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}" />
+                                <Setter Property="BorderBrush" Value="{StaticResource StatusWarnBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsVCamRegistered}" Value="True">
+                                        <Setter Property="Background" Value="{StaticResource StatusLiveFillBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource StatusLiveBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Background="Transparent"
+                                    BorderThickness="0"
+                                    Padding="0"
+                                    Cursor="Hand"
+                                    Command="{Binding JumpToVCamTabCommand}"
+                                    ToolTip="Virtual Camera Settings for Zoom &amp; Teams">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Ellipse Width="8" Height="8" Margin="0,0,7,0">
+                                                <Ellipse.Style>
+                                                    <Style TargetType="Ellipse">
+                                                        <Setter Property="Fill" Value="{StaticResource StatusWarnBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsVCamRegistered}" Value="True">
+                                                                <Setter Property="Fill" Value="{StaticResource StatusLiveBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Ellipse.Style>
+                                            </Ellipse>
+                                            <TextBlock Text="{Binding VCamPillText}" FontSize="12" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,9,0" />
+                                        </StackPanel>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                            <CheckBox Style="{StaticResource StudioToggleSwitchStyle}"
+                                      IsChecked="{Binding IsVCamStreaming}"
+                                      ToolTip="Turn Virtual Camera Output On or Off" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Minimize to System Tray Button -->
+                    <Button Margin="8,0,0,0"
+                            Style="{StaticResource StudioIconButtonStyle}"
+                            Command="{Binding MinimizeToTrayCommand}"
+                            ToolTip="Minimize to System Tray (Keeps Virtual Camera Running)">
+                        <Viewbox Width="14.5" Height="14.5">
+                            <Path Data="{StaticResource IconMinimizeTrayArrow}" Fill="{StaticResource TextSecondaryBrush}" />
+                        </Viewbox>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ============================================================== -->
+        <!-- MAIN WORKSPACE: STAGE + DOCK (LEFT) | 5-TAB INSPECTOR (RIGHT)  -->
+        <!-- ============================================================== -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="400" />
+            </Grid.ColumnDefinitions>
+
+            <!-- LEFT COLUMN: VIEWPORT STAGE + QUICK DOCK -->
+            <Grid Grid.Column="0" Margin="14,14,10,14">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="54" />
+                </Grid.RowDefinitions>
+
+                <!-- ZONE 2: LIVE 16:9 VIEWPORT STAGE -->
+                <Border x:Name="StageContainerBorder"
+                        Grid.Row="0"
+                        Background="#06080C"
+                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        ClipToBounds="True">
+                    <Grid x:Name="ViewportHostGrid"
+                          Background="Transparent"
+                          MouseWheel="OnViewportMouseWheel"
+                          MouseLeftButtonDown="OnViewportMouseLeftButtonDown"
+                          MouseMove="OnViewportMouseMove"
+                          MouseLeftButtonUp="OnViewportMouseLeftButtonUp"
+                          MouseLeave="OnViewportMouseLeave"
+                          SizeChanged="OnViewportSizeChanged">
+
+                        <!-- Standby Empty State -->
+                        <StackPanel HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding HasLiveFrame, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                            <Border Width="64" Height="64" CornerRadius="32" Background="{StaticResource BgCardBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,14">
+                                <Viewbox Width="28" Height="28">
+                                    <Path Data="{StaticResource IconCamera}" Fill="{StaticResource AccentPrimaryBrush}" />
+                                </Viewbox>
+                            </Border>
+                            <TextBlock Text="{Binding PipelineStatusMessage}"
+                                       FontSize="14"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,0,0,12" />
+                            <Button Style="{StaticResource StudioButtonStyle}"
+                                    HorizontalAlignment="Center"
+                                    Command="{Binding RefreshDevicesCommand}"
+                                    Content="Reconnect Camera" />
+                        </StackPanel>
+
+                        <!-- Live Hardware-Accelerated WriteableBitmap -->
+                        <Image x:Name="ViewportImage"
+                               Source="{Binding PreviewBitmap}"
+                               Stretch="Uniform"
+                               RenderOptions.BitmapScalingMode="HighQuality"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               SizeChanged="OnViewportSizeChanged" />
+
+                        <!-- Before / After Split Comparison HUD Overlay -->
+                        <Canvas x:Name="SplitOverlayCanvas"
+                                IsHitTestVisible="False"
+                                Visibility="{Binding IsSplitCompareEnabled, Converter={StaticResource BoolToVis}}">
+                            <!-- BEFORE Badge -->
+                            <Border Canvas.Left="16" Canvas.Top="16" Background="#CC0B0D12" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" CornerRadius="6" Padding="10,4">
+                                <TextBlock Text="BEFORE" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </Border>
+
+                            <!-- AFTER Badge -->
+                            <Border x:Name="AfterBadgeBorder" Canvas.Top="16" Background="#CC10203B" BorderBrush="{StaticResource AccentPrimaryBrush}" BorderThickness="1" CornerRadius="6" Padding="10,4">
+                                <TextBlock Text="AFTER" FontSize="11" FontWeight="Bold" Foreground="#FFFFFF" />
+                            </Border>
+
+                            <!-- Draggable Split Handle Pill -->
+                            <Border x:Name="SplitThumbPill"
+                                    Width="32"
+                                    Height="32"
+                                    CornerRadius="16"
+                                    Background="{StaticResource AccentPrimaryBrush}"
+                                    BorderBrush="#FFFFFF"
+                                    BorderThickness="2">
+                                <TextBlock Text="◄►" FontSize="9.5" FontWeight="Bold" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Canvas>
+
+                        <!-- Floating Zoom Active HUD Pill -->
+                        <Border HorizontalAlignment="Center"
+                                VerticalAlignment="Top"
+                                Margin="0,14,0,0"
+                                Background="#D812161F"
+                                BorderBrush="{StaticResource AccentPrimaryBrush}"
+                                BorderThickness="1"
+                                CornerRadius="16"
+                                Padding="12,5"
+                                Visibility="{Binding IsPtzModified, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding PtzSummaryBadge}" FontSize="11.5" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center" />
+                                <TextBlock Text="· Scroll to Zoom, Drag to Frame ·" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="7,0" VerticalAlignment="Center" />
+                                <Button Background="Transparent" BorderThickness="0" Cursor="Hand" Command="{Binding ResetPtzCommand}" Padding="2,0">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <TextBlock Text="Reset" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource AccentHoverBrush}" TextDecorations="Underline" />
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Floating Notification Toast (Clean Message + Dismiss Only) -->
+                        <Border HorizontalAlignment="Center"
+                                VerticalAlignment="Bottom"
+                                Margin="0,0,0,16"
+                                Background="#F0181D29"
+                                BorderBrush="{StaticResource AccentPrimaryBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="14,8"
+                                Visibility="{Binding IsToastVisible, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding ToastMessage}" FontSize="12.5" Foreground="#FFFFFF" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <Button Style="{StaticResource StudioButtonStyle}" Padding="9,3" Command="{Binding DismissToastCommand}" Content="Dismiss" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- ZONE 3: BOTTOM QUICK-ACTION DOCK -->
+                <Border Grid.Row="1"
+                        Margin="0,10,0,0"
+                        Background="{StaticResource BgSurfaceBrush}"
+                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="10,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" ClipToBounds="True">
+                            <ToggleButton Style="{StaticResource DockTogglePillStyle}"
+                                          IsChecked="{Binding MirrorHorizontal}"
+                                          Margin="0,0,6,0"
+                                          ToolTip="Mirror Camera Left to Right (Affects Zoom &amp; Teams)">
+                                <StackPanel Orientation="Horizontal">
+                                    <Viewbox Width="13.5" Height="13.5" Margin="0,0,5,0">
+                                        <Path Data="{StaticResource IconMirrorH}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                    </Viewbox>
+                                    <TextBlock Text="Mirror" />
+                                </StackPanel>
+                            </ToggleButton>
+
+                            <ToggleButton Style="{StaticResource DockTogglePillStyle}"
+                                          IsChecked="{Binding MirrorVertical}"
+                                          Margin="0,0,6,0"
+                                          ToolTip="Flip Camera Upside Down">
+                                <StackPanel Orientation="Horizontal">
+                                    <Viewbox Width="13.5" Height="13.5" Margin="0,0,5,0">
+                                        <Path Data="{StaticResource IconMirrorV}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                    </Viewbox>
+                                    <TextBlock Text="Flip" />
+                                </StackPanel>
+                            </ToggleButton>
+
+                            <Button Style="{StaticResource StudioButtonStyle}"
+                                    Padding="9,5"
+                                    FontSize="11.5"
+                                    Command="{Binding Rotate90Command}"
+                                    Margin="0,0,8,0"
+                                    ToolTip="Rotate Camera 90°">
+                                <StackPanel Orientation="Horizontal">
+                                    <Viewbox Width="13.5" Height="13.5" Margin="0,0,5,0">
+                                        <Path Data="{StaticResource IconRotate90}" Fill="{StaticResource TextSecondaryBrush}" />
+                                    </Viewbox>
+                                    <TextBlock Text="{Binding RotationBadgeText}" />
+                                </StackPanel>
+                            </Button>
+
+                            <Border Width="1" Height="20" Background="{StaticResource BorderSubtleBrush}" Margin="0,0,8,0" />
+
+                            <ToggleButton Style="{StaticResource DockTogglePillStyle}"
+                                          IsChecked="{Binding IsSplitCompareEnabled}"
+                                          Margin="0,0,8,0"
+                                          ToolTip="Compare Before and After Side-by-Side (Preview Only)">
+                                <StackPanel Orientation="Horizontal">
+                                    <Viewbox Width="13.5" Height="13.5" Margin="0,0,5,0">
+                                        <Path Data="{StaticResource IconSplitCompare}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                    </Viewbox>
+                                    <TextBlock Text="Before / After" />
+                                </StackPanel>
+                            </ToggleButton>
+
+                            <Border Width="1" Height="20" Background="{StaticResource BorderSubtleBrush}" Margin="0,0,8,0" />
+
+                            <ToggleButton Style="{StaticResource DockTogglePillStyle}"
+                                          IsChecked="{Binding IsQuickBlurActive}"
+                                          Margin="0,0,6,0"
+                                          ToolTip="Toggle Background Portrait Blur">
+                                <StackPanel Orientation="Horizontal">
+                                    <Viewbox Width="13.5" Height="13.5" Margin="0,0,5,0">
+                                        <Path Data="{StaticResource IconSparkleAi}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                    </Viewbox>
+                                    <TextBlock Text="AI Blur" />
+                                </StackPanel>
+                            </ToggleButton>
+
+                            <ToggleButton Style="{StaticResource DockTogglePillStyle}"
+                                          IsChecked="{Binding VideoDenoiseEnabled}"
+                                          Margin="0,0,6,0"
+                                          ToolTip="Reduce Camera Low-Light Grain">
+                                <StackPanel Orientation="Horizontal">
+                                    <Viewbox Width="13.5" Height="13.5" Margin="0,0,5,0">
+                                        <Path Data="{StaticResource IconGrainNoise}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                    </Viewbox>
+                                    <TextBlock Text="Denoise" />
+                                </StackPanel>
+                            </ToggleButton>
+
+                            <ToggleButton Style="{StaticResource DockTogglePillStyle}"
+                                          IsChecked="{Binding AudioDenoiseEnabled}"
+                                          ToolTip="Remove Microphone Background Noise">
+                                <StackPanel Orientation="Horizontal">
+                                    <Viewbox Width="13.5" Height="13.5" Margin="0,0,5,0">
+                                        <Path Data="{StaticResource IconMic}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                    </Viewbox>
+                                    <TextBlock Text="Mic AI" />
+                                </StackPanel>
+                            </ToggleButton>
+                        </StackPanel>
+
+                        <Button Grid.Column="1"
+                                Margin="8,0,0,0"
+                                Padding="12,5"
+                                FontSize="12"
+                                Style="{StaticResource StudioPrimaryButtonStyle}"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Command="{Binding SaveSnapshotCommand}"
+                                ToolTip="Save Photo to Pictures">
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="13.5" Height="13.5" Margin="0,0,6,0">
+                                    <Path Data="{StaticResource IconSnapshot}" Fill="#FFFFFF" />
+                                </Viewbox>
+                                <TextBlock Text="Snapshot" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- ============================================================== -->
+            <!-- ZONE 4: RIGHT 5-TAB CLIENT CONTROLS                            -->
+            <!-- ============================================================== -->
+            <Border Grid.Column="1"
+                    Background="{StaticResource BgSurfaceBrush}"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="1,0,0,0">
+                <TabControl Style="{StaticResource StudioTabControlStyle}"
+                            SelectedIndex="{Binding SelectedInspectorTabIndex, Mode=TwoWay}">
+
+                    <!-- ====================================================== -->
+                    <!-- TAB 1: BACKGROUND BLUR & SCENE                         -->
+                    <!-- ====================================================== -->
+                    <TabItem>
+                        <TabItem.Header>
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="13" Height="13" Margin="0,0,5,0">
+                                    <Path Data="{StaticResource IconSparkleAi}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}" />
+                                </Viewbox>
+                                <TextBlock Text="Blur" />
+                            </StackPanel>
+                        </TabItem.Header>
+
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14,12">
+                            <StackPanel>
+                                <!-- Only shown if AI model is missing offline -->
+                                <Border Style="{StaticResource StudioCardStyle}"
+                                        Visibility="{Binding IsAiModelDownloaded, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,8,0">
+                                            <TextBlock Text="Enhanced AI Background Model" FontSize="12.5" FontWeight="SemiBold" />
+                                            <TextBlock Text="Download once for sharper hair and shoulder edges." FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1"
+                                                Style="{StaticResource StudioPrimaryButtonStyle}"
+                                                VerticalAlignment="Center"
+                                                Padding="10,5"
+                                                Command="{Binding DownloadOrReloadAiModelCommand}"
+                                                Content="Download" />
+                                    </Grid>
+                                </Border>
+
+                                <!-- 6 Background Effect Tiles -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <TextBlock Text="Background Effect" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                        <UniformGrid Columns="3">
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="BgMode" Content="Off"
+                                                         IsChecked="{Binding BackgroundMode, Converter={StaticResource EnumEquals}, ConverterParameter=Off}" />
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="BgMode" Content="Blur"
+                                                         IsChecked="{Binding BackgroundMode, Converter={StaticResource EnumEquals}, ConverterParameter=Blur}" />
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="BgMode" Content="Portrait Bokeh"
+                                                         IsChecked="{Binding BackgroundMode, Converter={StaticResource EnumEquals}, ConverterParameter=PortraitBokeh}" />
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="BgMode" Content="Dim"
+                                                         IsChecked="{Binding BackgroundMode, Converter={StaticResource EnumEquals}, ConverterParameter=Dim}" />
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="BgMode" Content="Color"
+                                                         IsChecked="{Binding BackgroundMode, Converter={StaticResource EnumEquals}, ConverterParameter=SolidColor}" />
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="BgMode" Content="Custom Image"
+                                                         IsChecked="{Binding BackgroundMode, Converter={StaticResource EnumEquals}, ConverterParameter=CustomImage}" />
+                                        </UniformGrid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Blur Strength & Softness -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <TextBlock Text="Blur &amp; Dim Intensity" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10" />
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock Text="Blur Strength" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding BlurStrength, StringFormat={}{0:F0}%}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="0" Maximum="100" Value="{Binding BlurStrength}" Tag="55" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,12" />
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock Text="Edge Smoothness" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding EdgeSoftness, StringFormat={}{0:F0}%}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="0" Maximum="100" Value="{Binding EdgeSoftness}" Tag="35" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,12" />
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock Text="Dim Amount" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding DimStrength, StringFormat={}{0:F0}%}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="0" Maximum="100" Value="{Binding DimStrength}" Tag="60" MouseDoubleClick="OnSliderDoubleClickReset" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Solid Color Backdrop & Custom Image -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <TextBlock Text="Background Color &amp; Image" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10" />
+
+                                        <ItemsControl ItemsSource="{Binding ColorSwatches}" Margin="0,0,0,10">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <UniformGrid Rows="1" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Width="28" Height="28" Cursor="Hand"
+                                                            Command="{Binding DataContext.SelectColorSwatchCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"
+                                                            ToolTip="{Binding}">
+                                                        <Button.Template>
+                                                            <ControlTemplate TargetType="Button">
+                                                                <Border Width="26" Height="26" CornerRadius="13"
+                                                                        Background="{Binding Converter={StaticResource HexToBrush}}"
+                                                                        BorderBrush="{StaticResource BorderStrongBrush}"
+                                                                        BorderThickness="1.5" />
+                                                            </ControlTemplate>
+                                                        </Button.Template>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <Grid Margin="0,0,0,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="28" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="Custom Color:" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                            <Border Grid.Column="1" Width="22" Height="22" CornerRadius="5" Background="{Binding SolidColorHex, Converter={StaticResource HexToBrush}}" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" Margin="0,0,6,0" />
+                                            <TextBox Grid.Column="2" Style="{StaticResource StudioTextBoxStyle}" Text="{Binding SolidColorHex, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource FontMono}" />
+                                        </Grid>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding CustomImageDisplayName}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                                            <Button Grid.Column="1" Style="{StaticResource StudioButtonStyle}" Command="{Binding BrowseCustomImageCommand}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Viewbox Width="14" Height="14" Margin="0,0,6,0">
+                                                        <Path Data="{StaticResource IconFolderImage}" Fill="{StaticResource TextPrimaryBrush}" />
+                                                    </Viewbox>
+                                                    <TextBlock Text="Choose Image..." />
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+
+                    <!-- ====================================================== -->
+                    <!-- TAB 2: FRAMING (MIRROR, ROTATION & ZOOM)               -->
+                    <!-- ====================================================== -->
+                    <TabItem>
+                        <TabItem.Header>
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="13" Height="13" Margin="0,0,5,0">
+                                    <Path Data="{StaticResource IconCenterTarget}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}" />
+                                </Viewbox>
+                                <TextBlock Text="Framing" />
+                            </StackPanel>
+                        </TabItem.Header>
+
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14,12">
+                            <StackPanel>
+                                <!-- Mirror Flip Card -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <TextBlock Text="Camera Mirroring" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                        <CheckBox Style="{StaticResource StudioToggleSwitchStyle}" IsChecked="{Binding MirrorHorizontal}" Content="Mirror Camera (Left ↔ Right)" Margin="0,0,0,10" />
+                                        <CheckBox Style="{StaticResource StudioToggleSwitchStyle}" IsChecked="{Binding MirrorVertical}" Content="Flip Upside Down (Top ↕ Bottom)" Margin="0,0,0,8" />
+                                        <TextBlock Text="Flips the actual video seen by everyone in Zoom and Microsoft Teams."
+                                                   FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Rotation Card -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <TextBlock Text="Rotation" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                        <UniformGrid Columns="4">
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="RotMode" Content="0°"
+                                                         IsChecked="{Binding Rotation, Converter={StaticResource EnumEquals}, ConverterParameter=Deg0}" />
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="RotMode" Content="90°"
+                                                         IsChecked="{Binding Rotation, Converter={StaticResource EnumEquals}, ConverterParameter=Deg90}" />
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="RotMode" Content="180°"
+                                                         IsChecked="{Binding Rotation, Converter={StaticResource EnumEquals}, ConverterParameter=Deg180}" />
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="RotMode" Content="270°"
+                                                         IsChecked="{Binding Rotation, Converter={StaticResource EnumEquals}, ConverterParameter=Deg270}" />
+                                        </UniformGrid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Zoom & Framing Card -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,10">
+                                            <TextBlock Text="Zoom &amp; Framing" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <Button Style="{StaticResource StudioButtonStyle}" Padding="8,3" HorizontalAlignment="Right" Command="{Binding ResetPtzCommand}" Content="Reset" />
+                                        </DockPanel>
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock Text="Zoom" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding Zoom, StringFormat={}{0:F2}×}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="1.0" Maximum="4.0" Value="{Binding Zoom}" Tag="1.0" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,14" />
+
+                                        <!-- Interactive 2D Framing Pad -->
+                                        <TextBlock Text="Drag to Adjust Position" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                                        <Border Width="180" Height="116" Background="#0D1017" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Center" Margin="0,0,0,12" ClipToBounds="True">
+                                            <Canvas x:Name="PtzPadCanvas"
+                                                    Width="180"
+                                                    Height="116"
+                                                    Background="Transparent"
+                                                    Cursor="SizeAll"
+                                                    MouseLeftButtonDown="OnPtzPadMouseDown"
+                                                    MouseMove="OnPtzPadMouseMove"
+                                                    MouseLeftButtonUp="OnPtzPadMouseUp">
+                                                <Line X1="60" Y1="0" X2="60" Y2="116" Stroke="#1E2638" StrokeThickness="1" />
+                                                <Line X1="120" Y1="0" X2="120" Y2="116" Stroke="#1E2638" StrokeThickness="1" />
+                                                <Line X1="0" Y1="38.6" X2="180" Y2="38.6" Stroke="#1E2638" StrokeThickness="1" />
+                                                <Line X1="0" Y1="77.3" X2="180" Y2="77.3" Stroke="#1E2638" StrokeThickness="1" />
+                                                <Ellipse x:Name="PtzReticleDot"
+                                                         Width="18"
+                                                         Height="18"
+                                                         Canvas.Left="81"
+                                                         Canvas.Top="49"
+                                                         Fill="{StaticResource AccentPrimaryBrush}"
+                                                         Stroke="#FFFFFF"
+                                                         StrokeThickness="2" />
+                                            </Canvas>
+                                        </Border>
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock Text="Pan Left / Right" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding PanX, StringFormat={}{0:+0.00;-0.00;0.00}}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="-1.0" Maximum="1.0" Value="{Binding PanX}" Tag="0.0" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,10" />
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock Text="Pan Up / Down" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding PanY, StringFormat={}{0:+0.00;-0.00;0.00}}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="-1.0" Maximum="1.0" Value="{Binding PanY}" Tag="0.0" MouseDoubleClick="OnSliderDoubleClickReset" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Camera Resolution Card -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <TextBlock Text="Camera Quality" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                        <ComboBox Style="{StaticResource StudioComboBoxStyle}"
+                                                  ItemsSource="{Binding AvailableCapabilities}"
+                                                  SelectedItem="{Binding SelectedCapability}"
+                                                  ItemTemplate="{StaticResource EllipsisLabelItemTemplate}" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+
+                    <!-- ====================================================== -->
+                    <!-- TAB 3: LIGHTING & VIDEO NOISE REMOVAL                  -->
+                    <!-- ====================================================== -->
+                    <TabItem>
+                        <TabItem.Header>
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="13" Height="13" Margin="0,0,5,0">
+                                    <Path Data="{StaticResource IconSunLight}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}" />
+                                </Viewbox>
+                                <TextBlock Text="Lighting" />
+                            </StackPanel>
+                        </TabItem.Header>
+
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14,12">
+                            <StackPanel>
+                                <!-- Video Noise Removal Card -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <TextBlock Text="Video Noise Removal" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <CheckBox Style="{StaticResource StudioToggleSwitchStyle}" IsChecked="{Binding VideoDenoiseEnabled}" HorizontalAlignment="Right" />
+                                        </DockPanel>
+
+                                        <UniformGrid Columns="4" Margin="0,0,0,10">
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="VidDenoise" Content="Off"
+                                                         IsChecked="{Binding VideoDenoisePreset, Converter={StaticResource EnumEquals}, ConverterParameter=Off}" />
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="VidDenoise" Content="Light"
+                                                         IsChecked="{Binding VideoDenoisePreset, Converter={StaticResource EnumEquals}, ConverterParameter=Light}" />
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="VidDenoise" Content="Balanced"
+                                                         IsChecked="{Binding VideoDenoisePreset, Converter={StaticResource EnumEquals}, ConverterParameter=Balanced}" />
+                                            <RadioButton Style="{StaticResource ModeTileRadioStyle}" GroupName="VidDenoise" Content="Strong"
+                                                         IsChecked="{Binding VideoDenoisePreset, Converter={StaticResource EnumEquals}, ConverterParameter=AggressiveLowLight}" />
+                                        </UniformGrid>
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock Text="Grain Smoothing" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding TemporalDenoiseStrength, StringFormat={}{0:F0}%}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="0" Maximum="100" Value="{Binding TemporalDenoiseStrength}" Tag="48" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,10" />
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock Text="Color Noise Cleanup" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding SpatialDenoiseStrength, StringFormat={}{0:F0}%}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="0" Maximum="100" Value="{Binding SpatialDenoiseStrength}" Tag="38" MouseDoubleClick="OnSliderDoubleClickReset" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Lighting & Color Card -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,10">
+                                            <CheckBox Style="{StaticResource StudioToggleSwitchStyle}" IsChecked="{Binding ColorEnabled}" Content="Lighting &amp; Color" FontWeight="SemiBold" />
+                                            <Button Style="{StaticResource StudioButtonStyle}" Padding="8,3" HorizontalAlignment="Right" Command="{Binding ResetColorCommand}" Content="Reset" />
+                                        </DockPanel>
+
+                                        <DockPanel Margin="0,0,0,3">
+                                            <TextBlock Text="Low-Light Boost" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentHoverBrush}" />
+                                            <TextBlock Text="{Binding LowLightBoost, StringFormat={}{0:F0}%}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="0" Maximum="100" Value="{Binding LowLightBoost}" Tag="0" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,10" />
+
+                                        <DockPanel Margin="0,0,0,3">
+                                            <TextBlock Text="Brightness" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding Brightness, StringFormat={}{0:+0;-0;0}}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="-100" Maximum="100" Value="{Binding Brightness}" Tag="0" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,10" />
+
+                                        <DockPanel Margin="0,0,0,3">
+                                            <TextBlock Text="Contrast" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding Contrast, StringFormat={}{0:+0;-0;0}}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="-100" Maximum="100" Value="{Binding Contrast}" Tag="0" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,10" />
+
+                                        <DockPanel Margin="0,0,0,3">
+                                            <TextBlock Text="Saturation" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding Saturation, StringFormat={}{0:+0;-0;0}}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="-100" Maximum="100" Value="{Binding Saturation}" Tag="0" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,10" />
+
+                                        <DockPanel Margin="0,0,0,3">
+                                            <TextBlock Text="Warmth (Cool ↔ Warm)" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding Temperature, StringFormat={}{0:+0;-0;0}}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="-100" Maximum="100" Value="{Binding Temperature}" Tag="0" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,10" />
+
+                                        <DockPanel Margin="0,0,0,3">
+                                            <TextBlock Text="Tint" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding Tint, StringFormat={}{0:+0;-0;0}}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="-100" Maximum="100" Value="{Binding Tint}" Tag="0" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,10" />
+
+                                        <DockPanel Margin="0,0,0,3">
+                                            <TextBlock Text="Sharpness" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding Sharpness, StringFormat={}{0:F0}%}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="0" Maximum="100" Value="{Binding Sharpness}" Tag="0" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,10" />
+
+                                        <DockPanel Margin="0,0,0,3">
+                                            <TextBlock Text="Vignette" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding Vignette, StringFormat={}{0:F0}%}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="0" Maximum="100" Value="{Binding Vignette}" Tag="0" MouseDoubleClick="OnSliderDoubleClickReset" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+
+                    <!-- ====================================================== -->
+                    <!-- TAB 4: MICROPHONE NOISE REMOVAL                        -->
+                    <!-- ====================================================== -->
+                    <TabItem>
+                        <TabItem.Header>
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="13" Height="13" Margin="0,0,5,0">
+                                    <Path Data="{StaticResource IconMic}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}" />
+                                </Viewbox>
+                                <TextBlock Text="Audio" />
+                            </StackPanel>
+                        </TabItem.Header>
+
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14,12">
+                            <StackPanel>
+                                <!-- Audio Devices Card -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <TextBlock Text="Audio Devices" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8" />
+
+                                        <TextBlock Text="Microphone" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                        <ComboBox Style="{StaticResource StudioComboBoxStyle}"
+                                                  ItemsSource="{Binding AudioInputs}"
+                                                  SelectedItem="{Binding SelectedAudioInput}"
+                                                  ItemTemplate="{StaticResource EllipsisNameItemTemplate}"
+                                                  Margin="0,0,0,10" />
+
+                                        <TextBlock Text="Output Device" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                        <ComboBox Style="{StaticResource StudioComboBoxStyle}"
+                                                  ItemsSource="{Binding AudioOutputs}"
+                                                  SelectedItem="{Binding SelectedAudioOutput}"
+                                                  ItemTemplate="{StaticResource EllipsisNameItemTemplate}"
+                                                  Margin="0,0,0,6" />
+
+                                        <TextBlock Text="Use 5s Voice Check below to preview your cleaned voice, or select a Virtual Audio Cable to route into meetings."
+                                                   FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Background Noise Removal Controls -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,10">
+                                            <TextBlock Text="Background Noise Removal" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <CheckBox Style="{StaticResource StudioToggleSwitchStyle}" IsChecked="{Binding AudioDenoiseEnabled}" HorizontalAlignment="Right" />
+                                        </DockPanel>
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock Text="Strength" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding AudioSuppressionStrength, StringFormat={}{0:F0}%}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="0" Maximum="100" Value="{Binding AudioSuppressionStrength}" Tag="75" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,12" />
+
+                                        <CheckBox Style="{StaticResource StudioToggleSwitchStyle}" IsChecked="{Binding VoiceGateEnabled}" Content="Mute Quiet Background Between Words" Margin="0,0,0,8" />
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock Text="Quiet Threshold" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding VoiceGateThresholdDb, StringFormat={}{0:F0} dB}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="-60" Maximum="-10" Value="{Binding VoiceGateThresholdDb}" Tag="-45" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,12" />
+
+                                        <CheckBox Style="{StaticResource StudioToggleSwitchStyle}" IsChecked="{Binding HighPassFilterEnabled}" Content="Reduce Low Rumble &amp; Fan Hum" Margin="0,0,0,10" />
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock Text="Mic Volume Boost" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding MakeupGainDb, StringFormat={}{0:+0.0;-0.0;0.0} dB}" FontFamily="{StaticResource FontMono}" FontSize="11.5" HorizontalAlignment="Right" />
+                                        </DockPanel>
+                                        <Slider Style="{StaticResource StudioSliderStyle}" Minimum="-12" Maximum="12" Value="{Binding MakeupGainDb}" Tag="0" MouseDoubleClick="OnSliderDoubleClickReset" Margin="0,0,0,10" />
+
+                                        <CheckBox Style="{StaticResource StudioToggleSwitchStyle}" IsChecked="{Binding MonitorLoopbackEnabled}" Content="Hear Myself Continuously" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Simple Level Bars & 5s Voice Check -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <TextBlock Text="Voice Level &amp; Test" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8" />
+
+                                        <TextBlock Text="Microphone Input" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                        <Border Height="8" Background="#0E121B" CornerRadius="4" Margin="0,0,0,10" ClipToBounds="True">
+                                            <Border HorizontalAlignment="Left"
+                                                    Height="8"
+                                                    CornerRadius="4"
+                                                    Background="{StaticResource AccentPrimaryBrush}"
+                                                    Width="{Binding InputRmsDb, Converter={StaticResource DbToScale}, ConverterParameter=332}" />
+                                        </Border>
+
+                                        <TextBlock Text="Cleaned Voice Output" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                        <Border Height="8" Background="#0E121B" CornerRadius="4" Margin="0,0,0,12" ClipToBounds="True">
+                                            <Border HorizontalAlignment="Left"
+                                                    Height="8"
+                                                    CornerRadius="4"
+                                                    Background="{StaticResource StatusLiveBrush}"
+                                                    Width="{Binding OutputRmsDb, Converter={StaticResource DbToScale}, ConverterParameter=332}" />
+                                        </Border>
+
+                                        <Button Style="{StaticResource StudioPrimaryButtonStyle}"
+                                                Command="{Binding RunVoiceCheckCommand}"
+                                                Content="{Binding VoiceCheckButtonText}" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+
+                    <!-- ====================================================== -->
+                    <!-- TAB 5: VIRTUAL CAMERA SETUP (ZOOM & TEAMS)             -->
+                    <!-- ====================================================== -->
+                    <TabItem>
+                        <TabItem.Header>
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="13" Height="13" Margin="0,0,5,0">
+                                    <Path Data="{StaticResource IconVCam}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}" />
+                                </Viewbox>
+                                <TextBlock Text="VCam" />
+                            </StackPanel>
+                        </TabItem.Header>
+
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14,12">
+                            <StackPanel>
+                                <!-- Clean Client Virtual Camera Setup Card -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,4">
+                                            <Ellipse Width="9" Height="9" Margin="0,0,8,0">
+                                                <Ellipse.Style>
+                                                    <Style TargetType="Ellipse">
+                                                        <Setter Property="Fill" Value="{StaticResource StatusWarnBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsVCamRegistered}" Value="True">
+                                                                <Setter Property="Fill" Value="{StaticResource StatusLiveBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Ellipse.Style>
+                                            </Ellipse>
+                                            <TextBlock Text="{Binding VCamHeroTitle}" FontSize="13.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                        </StackPanel>
+
+                                        <TextBlock Text="{Binding VCamHeroSubtitle}"
+                                                   FontSize="11.5"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,2,0,12" />
+
+                                        <Button Style="{StaticResource StudioPrimaryButtonStyle}"
+                                                Command="{Binding RegisterCurrentUserVCamCommand}"
+                                                Margin="0,0,0,8"
+                                                Content="Enable Virtual Camera" />
+
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0"
+                                                    Style="{StaticResource StudioButtonStyle}"
+                                                    Command="{Binding RegisterSystemWideVCamCommand}"
+                                                    ToolTip="Installs Virtual Camera system-wide for all accounts">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Viewbox Width="13" Height="13" Margin="0,0,5,0">
+                                                        <Path Data="{StaticResource IconShieldAdmin}" Fill="{StaticResource AccentHoverBrush}" />
+                                                    </Viewbox>
+                                                    <TextBlock Text="Enable for All Users" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button Grid.Column="2"
+                                                    Style="{StaticResource StudioButtonStyle}"
+                                                    Command="{Binding UnregisterVCamCommand}"
+                                                    Content="Disable / Uninstall" />
+                                        </Grid>
+
+                                        <TextBlock Text="{Binding VCamActionFeedback}"
+                                                   FontSize="11"
+                                                   Foreground="{StaticResource AccentHoverBrush}"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Concise 3-Step Guide for Zoom & Microsoft Teams -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <TextBlock Text="Use in Zoom &amp; Microsoft Teams" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                        <TextBlock Text="1. Click Enable Virtual Camera above once.&#x0a;2. In Zoom: Settings → Video → Camera → MirrorCamera Virtual Camera.&#x0a;3. In Microsoft Teams: Settings → Devices → Camera → MirrorCamera Virtual Camera."
+                                                   FontSize="12"
+                                                   LineHeight="19"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- App & System Tray Behavior -->
+                                <Border Style="{StaticResource StudioCardStyle}">
+                                    <StackPanel>
+                                        <TextBlock Text="Background &amp; System Tray" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                        <CheckBox Style="{StaticResource StudioToggleSwitchStyle}"
+                                                  IsChecked="{Binding MinimizeToTrayOnClose}"
+                                                  Content="Keep running in system tray when window is closed"
+                                                  Margin="0,0,0,10" />
+                                        <CheckBox Style="{StaticResource StudioToggleSwitchStyle}"
+                                                  IsChecked="{Binding AutoStartVirtualCamera}"
+                                                  Content="Start Virtual Camera automatically when app opens" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+
+                </TabControl>
+            </Border>
+        </Grid>
+
+        <!-- ============================================================== -->
+        <!-- SAVE CUSTOM PRESET MODAL OVERLAY                               -->
+        <!-- ============================================================== -->
+        <Grid Grid.RowSpan="2"
+              Background="#A805070B"
+              Visibility="{Binding IsSavePresetPopupOpen, Converter={StaticResource BoolToVis}}">
+            <Border Width="356"
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Center"
+                    Background="{StaticResource BgCardBrush}"
+                    BorderBrush="{StaticResource AccentPrimaryBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="20,18">
+                <StackPanel>
+                    <TextBlock Text="Save Preset" FontSize="15" FontWeight="Bold" Margin="0,0,0,6" />
+                    <TextBlock Text="Save your current camera, blur, lighting, and microphone settings."
+                               FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,12" />
+                    <TextBox Style="{StaticResource StudioTextBoxStyle}"
+                             Text="{Binding NewPresetName, UpdateSourceTrigger=PropertyChanged}"
+                             Margin="0,0,0,14" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Style="{StaticResource StudioButtonStyle}" Margin="0,0,8,0" Command="{Binding CancelSavePresetCommand}" Content="Cancel" />
+                        <Button Style="{StaticResource StudioPrimaryButtonStyle}" Command="{Binding ConfirmSavePresetCommand}" Content="Save Preset" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

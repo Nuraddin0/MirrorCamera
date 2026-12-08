@@ -1,0 +1,55 @@
+# Build results
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+# Visual Studio / .NET user-specific files
+.vs/
+.nuget/
+*.rsuser
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+project.lock.json
+project.fragment.lock.json
+
+# Test results
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+*.trx
+*.coverage
+*.coveragexml
+
+# Artifacts (source-only repo: rebuild native DLL via build_vcam.ps1; ONNX model auto-downloads at runtime)
+artifacts/tmp/
+artifacts/models/*.onnx
+artifacts/models/*.tmp
+artifacts/native/*.dll
+artifacts/native/*.exe
+artifacts/native/*.o
+artifacts/native/*.a
+artifacts/publish/
+artifacts/release/
+*.pdb
+*.ilk
+*.exp
+
+# Packaging & installer outputs
+*.zip
+*.msi
+*.msix
+*.msixbundle
+*.appx
+*.appxbundle
+*.cer
+*.pfx

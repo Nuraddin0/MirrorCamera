@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>MirrorCamera.Core</RootNamespace>
+    <AssemblyName>MirrorCamera.Core</AssemblyName>
+  </PropertyGroup>
+</Project>

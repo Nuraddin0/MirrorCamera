@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>MirrorCamera.App</RootNamespace>
+    <AssemblyName>MirrorCamera</AssemblyName>
+    <ApplicationIcon>Assets\MirrorCamera.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\MirrorCamera.ico" />
+    <Resource Include="Assets\MirrorCamera_256.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
+    <PackageReference Include="OpenCvSharp4.WpfExtensions" Version="4.14.0.20261127" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MirrorCamera.Core\MirrorCamera.Core.csproj" />
+    <ProjectReference Include="..\MirrorCamera.VirtualCam\MirrorCamera.VirtualCam.csproj" />
+    <ProjectReference Include="..\MirrorCamera.VideoEngine\MirrorCamera.VideoEngine.csproj" />
+    <ProjectReference Include="..\MirrorCamera.AiSegmentation\MirrorCamera.AiSegmentation.csproj" />
+    <ProjectReference Include="..\MirrorCamera.AudioEngine\MirrorCamera.AudioEngine.csproj" />
+    <ProjectReference Include="..\MirrorCamera.Infrastructure\MirrorCamera.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\artifacts\models\rvm_mobilenetv3_fp32.onnx"
+             Link="Models\rvm_mobilenetv3_fp32.onnx"
+             CopyToOutputDirectory="PreserveNewest"
+             Condition="Exists('..\..\artifacts\models\rvm_mobilenetv3_fp32.onnx')" />
+  </ItemGroup>
+</Project>

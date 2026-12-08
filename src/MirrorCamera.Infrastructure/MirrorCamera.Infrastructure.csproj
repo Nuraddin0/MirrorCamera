@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>MirrorCamera.Infrastructure</RootNamespace>
+    <AssemblyName>MirrorCamera.Infrastructure</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MirrorCamera.Core\MirrorCamera.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MirrorCamera.Tests" />
+  </ItemGroup>
+</Project>
