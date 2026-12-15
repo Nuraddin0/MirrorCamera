@@ -103,7 +103,6 @@ jobs:
           Copy-Item -Force 'artifacts/native/MirrorCameraVCam.dll' (Join-Path $stageDir 'MirrorCameraVCam.dll')
           Copy-Item -Force 'README.md' (Join-Path $stageDir 'README.md')
           Copy-Item -Force 'LICENSE' (Join-Path $stageDir 'LICENSE')
-          Copy-Item -Force 'THIRD_PARTY_NOTICES.md' (Join-Path $stageDir 'THIRD_PARTY_NOTICES.md')
 
           # Ensure no optional ONNX model weights are bundled in the MIT release archive
           $modelsDir = Join-Path $stageDir 'Models'

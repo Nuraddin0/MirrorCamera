@@ -110,7 +110,7 @@ When you enable AI Background Blur and download the optional AI models inside th
 1. **Robust Video Matting (`rvm_mobilenetv3_fp32.onnx`, ~14.3 MB)** — from [RobustVideoMatting v1.0.0](https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx) (SHA-256: `88D4531297118F595BF2FD60F6F566AEC2E559393802D1F436C380F0CBBD2828`)
 2. **YOLO11n-seg Semantic Person Gate (`yolo11n-seg.onnx`, ~11.2 MB)** — from [unileon-robotics/YOLO11-ONNX](https://huggingface.co/unileon-robotics/YOLO11-ONNX/resolve/main/yolo11n-seg.onnx) (SHA-256: `F2616A376C3999DFECAD4E1E4488C7A2729EDF1C74081E74FDC9BDFF4A1D6547`)
 
-Models are cached in `%LOCALAPPDATA%\MirrorCamera\Models\`. Without downloaded models, MirrorCamera remains fully functional and uses an offline adaptive portrait fallback segmenter. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the licenses of these optional third-party models (**GPL-3.0** and **AGPL-3.0**).
+Models are cached in `%LOCALAPPDATA%\MirrorCamera\Models\`. Without downloaded models, MirrorCamera remains fully functional and uses an offline adaptive portrait fallback segmenter. Note that these optional runtime-downloaded models are governed by their upstream third-party licenses (**Robust Video Matting: GPL-3.0**, **Ultralytics YOLO11n-seg: AGPL-3.0**) and are not committed to this repository or bundled into MIT binary releases.
 
 ---
 
@@ -140,8 +140,8 @@ regsvr32 /s /u "$env:LOCALAPPDATA\MirrorCamera\VirtualCam\MirrorCameraVCam.dll"
 
 ---
 
-## Publishing, Licensing & Third-Party Notices
+## License
 
-- **Microsoft Store Publishing Roadmap**: See [docs/MICROSOFT_STORE.md](docs/MICROSOFT_STORE.md) for Win32 `.exe`/`.msi` vs. MSIX/`MFCreateVirtualCamera` trade-offs, cross-CPU/GPU hardware compatibility, Authenticode signing, and Store certification requirements.
-- **Third-Party Libraries & AI Model Licenses**: See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full license attributions (including important copyleft notices for optional runtime-downloaded AI models).
-- **Project License**: MirrorCamera source code is licensed under the **MIT License** — see [LICENSE](LICENSE).
+MirrorCamera source code is licensed under the **MIT License** — see [LICENSE](LICENSE).
+
+Key third-party dependencies include **OpenCvSharp4 / OpenCV** (Apache-2.0), **ONNX Runtime DirectML** (MIT), **NAudio** (MIT), **RNNoise / RRNoise.NET** (BSD-3-Clause / MIT), **DirectShowLib.Standard** (LGPL-2.1, dynamically linked), and **CommunityToolkit.Mvvm** (MIT). Optional runtime-downloaded AI models remain under their respective upstream licenses (**RVM: GPL-3.0**, **YOLO11n-seg: AGPL-3.0**).
