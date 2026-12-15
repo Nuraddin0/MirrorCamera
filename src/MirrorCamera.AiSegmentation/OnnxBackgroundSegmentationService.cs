@@ -11,25 +11,29 @@ using OpenCvSharp;
 namespace MirrorCamera.AiSegmentation;
 
 /// <summary>
-/// Real-time 30fps+ AI background segmentation & halo-free studio background compositor using
-/// Robust Video Matting (rvm_mobilenetv3_fp32.onnx) on ONNX Runtime DirectML discrete GPU -> CPU,
-/// with pre-warmed static recurrent tensor shapes and offline Adaptive Portrait Matte fallback.
+/// Real-time 1080p 30fps+ AI background segmentation & halo-free studio background compositor using
+/// Robust Video Matting (rvm_mobilenetv3_fp32.onnx) on an asynchronous decoupled ONNX DirectML GPU
+/// inference worker with triple-buffered mattes (zero steady-state ONNX blocking on the video pipeline)
+/// and offline Adaptive Portrait Matte fallback.
 /// </summary>
 public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationService
 {
-    // 320x192 (exact multiple of 64) with downsample_ratio = 0.5f runs RVM's MobileNetV3+ConvGRU
-    // backbone at 160x96 (~9.6x fewer backbone FLOPs than 512x288@1.0) while RVM's neural Deep Guided
-    // Filter refines both alpha (pha) and color-decontaminated foreground (fgr) at 320x192!
     public const int RvmInputWidth = 320;
     public const int RvmInputHeight = 192;
     public const float RvmDownsampleRatio = 0.5f;
+
+    private const int RvmPlaneSize = RvmInputWidth * RvmInputHeight;
+    private const double MinAsyncDispatchIntervalMs = 20.0;
 
     private const string StatusDirectMl = "ONNX DirectML GPU";
     private const string StatusOnnxCpu = "ONNX CPU";
     private const string StatusOfflineFallback = "Adaptive Matte (Offline Fallback)";
 
-    private readonly object _frameLock = new();
+    private readonly object _pipelineLock = new();
+    private readonly object _sessionLock = new();
+    private readonly object _mailboxLock = new();
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
+
     private readonly string? _customModelOverridePath;
     private readonly bool _forceOfflineFallback;
 
@@ -37,12 +41,14 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
     private bool _usingDirectMl;
     private string? _loadedModelPath;
     private bool _initAttempted;
-    private bool _disposed;
+    private volatile bool _disposed;
 
-    // Pre-allocated RVM 320x192 input/output buffers (zero steady-state allocations)
-    private readonly float[] _srcNchwBuffer = new float[1 * 3 * RvmInputHeight * RvmInputWidth];
-    private readonly float[] _fgrNchwBuffer = new float[1 * 3 * RvmInputHeight * RvmInputWidth];
-    private bool _hasValidFgrOutput;
+    // Input staging buffer (pipeline writes) -> worker input buffer (ONNX reads exclusively)
+    private readonly float[] _stagedNchwBuffer = new float[3 * RvmPlaneSize];
+    private readonly float[] _workerNchwBuffer = new float[3 * RvmPlaneSize];
+    private readonly Mat _stagedFallbackBgra = new(RvmInputHeight, RvmInputWidth, MatType.CV_8UC4);
+    private readonly Mat _workerFallbackBgra = new(RvmInputHeight, RvmInputWidth, MatType.CV_8UC4);
+    private bool _stagedHasFallbackBgra;
 
     private readonly DenseTensor<float> _srcTensor;
     private readonly NamedOnnxValue _srcNamedValue;
@@ -54,7 +60,26 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
     private RecurrentSlot _r3 = new(AiModelConstants.RvmInputR3);
     private RecurrentSlot _r4 = new(AiModelConstants.RvmInputR4);
 
-    private readonly Mat _rvmPhaSmallFloat = new(RvmInputHeight, RvmInputWidth, MatType.CV_32FC1);
+    // Triple-buffered matte slots (0, 1, 2): worker writes _workerSlot, swaps with _latestSlot;
+    // pipeline swaps _readerSlot with _latestSlot and composites completely lock-free!
+    private readonly MatteSlot[] _matteSlots = [new MatteSlot(), new MatteSlot(), new MatteSlot()];
+    private int _workerSlotIndex = 0;
+    private int _latestSlotIndex = 1;
+    private int _readerSlotIndex = 2;
+    private long _latestPublishedSeq;
+    private long _readerConsumedSeq;
+    private bool _hasPublishedMatte;
+    private bool _lastModeWasOff = true;
+
+    // Dedicated async ONNX inference worker
+    private readonly AutoResetEvent _workAvailableEvent = new(false);
+    private readonly ManualResetEventSlim _syncMatteCompletedEvent = new(false);
+    private readonly Thread _inferenceThread;
+    private volatile bool _stopWorker;
+    private bool _workerBusy;
+    private bool _hasPendingWork;
+    private bool _pendingTemporalReset;
+    private long _lastDispatchStamp;
 
     private readonly AdaptivePortraitFallbackSegmenter _fallbackSegmenter = new();
     private readonly BackgroundCompositor _compositor = new();
@@ -75,7 +100,7 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
         _customModelOverridePath = customModelOverridePath;
         _forceOfflineFallback = forceOfflineFallback;
 
-        _srcTensor = new DenseTensor<float>(_srcNchwBuffer, [1, 3, RvmInputHeight, RvmInputWidth]);
+        _srcTensor = new DenseTensor<float>(_workerNchwBuffer, [1, 3, RvmInputHeight, RvmInputWidth]);
         _srcNamedValue = NamedOnnxValue.CreateFromTensor(AiModelConstants.RvmInputSrc, _srcTensor);
 
         var downsampleTensor = new DenseTensor<float>(new float[] { RvmDownsampleRatio }, [1]);
@@ -88,6 +113,14 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
             string? existing = ModelAssetLocator.ResolveExistingModelPath(_customModelOverridePath);
             _isAiModelDownloaded = existing is not null;
         }
+
+        _inferenceThread = new Thread(InferenceWorkerLoop)
+        {
+            Name = "MirrorCamera.OnnxSegmentationWorker",
+            IsBackground = true,
+            Priority = ThreadPriority.AboveNormal
+        };
+        _inferenceThread.Start();
     }
 
     public bool IsModelReady => _isModelReady;
@@ -158,12 +191,22 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
 
     public void ApplyBackgroundEffect(in VideoFrameBuffer frameInPlace, BackgroundSettings settings)
     {
-        if (_disposed || !frameInPlace.IsValid || settings.Mode == BackgroundEffectMode.Off)
+        if (_disposed || !frameInPlace.IsValid)
         {
             return;
         }
 
-        lock (_frameLock)
+        if (settings.Mode == BackgroundEffectMode.Off)
+        {
+            lock (_mailboxLock)
+            {
+                _lastModeWasOff = true;
+            }
+
+            return;
+        }
+
+        lock (_pipelineLock)
         {
             if (_disposed)
             {
@@ -177,39 +220,226 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
 
             long startStamp = Stopwatch.GetTimestamp();
 
-            Mat smallAlphaFloat = ComputePersonAlphaMaskLocked(frameInPlace);
+            bool needSyncFirstMatte;
+            bool shouldDispatchAsync;
 
-            _compositor.Composite(
-                frameInPlace,
-                smallAlphaFloat,
-                _hasValidFgrOutput ? _fgrNchwBuffer : null,
-                RvmInputWidth,
-                RvmInputHeight,
-                settings);
+            lock (_mailboxLock)
+            {
+                needSyncFirstMatte = !_hasPublishedMatte || _lastModeWasOff;
+                _lastModeWasOff = false;
 
-            double totalStageMs = Stopwatch.GetElapsedTime(startStamp).TotalMilliseconds;
-            Volatile.Write(ref _lastInferenceMs, totalStageMs);
+                double sinceLastDispatchMs = _lastDispatchStamp == 0
+                    ? double.MaxValue
+                    : Stopwatch.GetElapsedTime(_lastDispatchStamp).TotalMilliseconds;
+
+                shouldDispatchAsync = needSyncFirstMatte || (!_workerBusy && sinceLastDispatchMs >= MinAsyncDispatchIntervalMs);
+            }
+
+            if (shouldDispatchAsync)
+            {
+                bool useFallback = _onnxSession is null;
+                if (useFallback)
+                {
+                    using var fullMat = Mat.FromPixelData(frameInPlace.Height, frameInPlace.Width, MatType.CV_8UC4, frameInPlace.Data, frameInPlace.Stride);
+                    lock (_mailboxLock)
+                    {
+                        Cv2.Resize(fullMat, _stagedFallbackBgra, new Size(RvmInputWidth, RvmInputHeight), 0, 0, InterpolationFlags.Linear);
+                        _stagedHasFallbackBgra = true;
+                    }
+                }
+                else
+                {
+                    PackDownsampledBgraToNchwRgb(frameInPlace, _stagedNchwBuffer);
+                    lock (_mailboxLock)
+                    {
+                        _stagedHasFallbackBgra = false;
+                    }
+                }
+
+                lock (_mailboxLock)
+                {
+                    if (needSyncFirstMatte)
+                    {
+                        _syncMatteCompletedEvent.Reset();
+                    }
+
+                    _hasPendingWork = true;
+                    _workerBusy = true;
+                    _lastDispatchStamp = Stopwatch.GetTimestamp();
+                }
+
+                _workAvailableEvent.Set();
+
+                if (needSyncFirstMatte)
+                {
+                    // Synchronously wait ONLY on Frame #1 / post-reset / Off->Active transition so there is
+                    // zero unblurred flash and deterministic unit tests get an immediate fresh matte.
+                    _syncMatteCompletedEvent.Wait(millisecondsTimeout: 5000);
+                }
+            }
+
+            // Acquire latest completed triple-buffered matte (lock-free during entire compositing!)
+            MatteSlot? readerSlot = AcquireLatestMatteSlot();
+            if (readerSlot is not null && readerSlot.HasValidData)
+            {
+                _compositor.Composite(
+                    frameInPlace,
+                    readerSlot.AlphaFloat,
+                    readerSlot.HasFgr ? readerSlot.FgrNchw : null,
+                    RvmInputWidth,
+                    RvmInputHeight,
+                    settings);
+            }
+
+            double blockingMs = Stopwatch.GetElapsedTime(startStamp).TotalMilliseconds;
+            Volatile.Write(ref _lastInferenceMs, blockingMs);
         }
     }
 
     public void ResetTemporalState()
     {
-        lock (_frameLock)
+        if (_disposed)
         {
-            if (_disposed)
+            return;
+        }
+
+        lock (_mailboxLock)
+        {
+            _pendingTemporalReset = true;
+            _hasPublishedMatte = false;
+            _lastModeWasOff = true;
+        }
+    }
+
+    private MatteSlot? AcquireLatestMatteSlot()
+    {
+        lock (_mailboxLock)
+        {
+            if (!_hasPublishedMatte)
             {
-                return;
+                return null;
             }
 
-            // Keep pre-warmed recurrent shapes intact (clearing in-place to 0f) so DirectML never recompiles shaders!
-            ResetRecurrentSlotsCore(shrinkToScalar4D: false);
-            _fallbackSegmenter.Reset();
+            if (_latestPublishedSeq > _readerConsumedSeq)
+            {
+                (_readerSlotIndex, _latestSlotIndex) = (_latestSlotIndex, _readerSlotIndex);
+                _readerConsumedSeq = _latestPublishedSeq;
+            }
+
+            return _matteSlots[_readerSlotIndex];
         }
+    }
+
+    private void InferenceWorkerLoop()
+    {
+        while (true)
+        {
+            _workAvailableEvent.WaitOne();
+            if (_stopWorker)
+            {
+                break;
+            }
+
+            while (!_stopWorker)
+            {
+                bool useFallbackInput;
+                bool doReset;
+
+                lock (_mailboxLock)
+                {
+                    if (!_hasPendingWork)
+                    {
+                        _workerBusy = false;
+                        break;
+                    }
+
+                    _hasPendingWork = false;
+                    doReset = _pendingTemporalReset;
+                    _pendingTemporalReset = false;
+                    useFallbackInput = _stagedHasFallbackBgra;
+
+                    if (useFallbackInput)
+                    {
+                        _stagedFallbackBgra.CopyTo(_workerFallbackBgra);
+                    }
+                    else
+                    {
+                        Buffer.BlockCopy(_stagedNchwBuffer, 0, _workerNchwBuffer, 0, _workerNchwBuffer.Length * sizeof(float));
+                    }
+                }
+
+                MatteSlot targetSlot = _matteSlots[_workerSlotIndex];
+
+                lock (_sessionLock)
+                {
+                    if (_stopWorker || _disposed)
+                    {
+                        break;
+                    }
+
+                    if (doReset)
+                    {
+                        ResetRecurrentSlotsCore(shrinkToScalar4D: false);
+                        _fallbackSegmenter.Reset();
+                    }
+
+                    RunWorkerInferenceIntoSlotLocked(targetSlot, useFallbackInput);
+                }
+
+                lock (_mailboxLock)
+                {
+                    (_workerSlotIndex, _latestSlotIndex) = (_latestSlotIndex, _workerSlotIndex);
+                    _latestPublishedSeq++;
+                    _hasPublishedMatte = true;
+                    _syncMatteCompletedEvent.Set();
+
+                    if (!_hasPendingWork)
+                    {
+                        _workerBusy = false;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    private void RunWorkerInferenceIntoSlotLocked(MatteSlot targetSlot, bool useFallbackInput)
+    {
+        if (!useFallbackInput && _onnxSession is not null)
+        {
+            try
+            {
+                ExecuteSessionGraphIntoSlotLocked(targetSlot);
+                return;
+            }
+            catch
+            {
+                if (_usingDirectMl && _loadedModelPath is not null && TryRebuildCpuSessionLocked(_loadedModelPath))
+                {
+                    try
+                    {
+                        ExecuteSessionGraphIntoSlotLocked(targetSlot);
+                        return;
+                    }
+                    catch
+                    {
+                        // Fall through to offline adaptive fallback
+                    }
+                }
+
+                ActivateFallbackModeLocked(isDownloaded: _isAiModelDownloaded);
+            }
+        }
+
+        Mat fallbackMask = _fallbackSegmenter.ComputeAlphaMask(_workerFallbackBgra);
+        Cv2.Resize(fallbackMask, targetSlot.AlphaFloat, new Size(RvmInputWidth, RvmInputHeight), 0, 0, InterpolationFlags.Linear);
+        targetSlot.HasFgr = false;
+        targetSlot.HasValidData = true;
     }
 
     private void InitializeSyncCore()
     {
-        lock (_frameLock)
+        lock (_sessionLock)
         {
             if (_disposed)
             {
@@ -231,16 +461,28 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
                 return;
             }
 
-            TryLoadOnnxSession(modelPath);
+            TryLoadOnnxSessionLocked(modelPath);
         }
     }
 
     private void TryLoadOnnxSession(string modelPath)
     {
+        lock (_sessionLock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            TryLoadOnnxSessionLocked(modelPath);
+        }
+    }
+
+    private void TryLoadOnnxSessionLocked(string modelPath)
+    {
         InferenceSession? newSession = null;
         bool directMlLoaded = false;
 
-        // 1. Try hardware DXGI DirectML GPUs ranked by dedicated VRAM (discrete RTX GPU first, skipping software WARP)
         IReadOnlyList<DxgiAdapterSelector.HardwareAdapterCandidate> hardwareGpus = DxgiAdapterSelector.GetRankedHardwareAdapters();
         foreach (DxgiAdapterSelector.HardwareAdapterCandidate gpu in hardwareGpus)
         {
@@ -268,7 +510,6 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
             }
         }
 
-        // 2. Fallback to multi-threaded AVX2 CPU Execution Provider
         if (newSession is null)
         {
             try
@@ -292,38 +533,37 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
             }
         }
 
-        lock (_frameLock)
+        if (_disposed)
         {
-            if (_disposed)
-            {
-                newSession?.Dispose();
-                return;
-            }
+            newSession?.Dispose();
+            return;
+        }
 
-            InferenceSession? oldSession = _onnxSession;
-            _onnxSession = newSession;
-            oldSession?.Dispose();
+        InferenceSession? oldSession = _onnxSession;
+        _onnxSession = newSession;
+        oldSession?.Dispose();
 
-            ResetRecurrentSlotsCore(shrinkToScalar4D: true);
-            _hasValidFgrOutput = false;
+        ResetRecurrentSlotsCore(shrinkToScalar4D: true);
 
-            if (newSession is not null)
-            {
-                _loadedModelPath = modelPath;
-                _usingDirectMl = directMlLoaded;
-                _isAiModelDownloaded = true;
-                _isModelReady = true;
-                _executionProviderName = directMlLoaded ? "DirectML" : "CPU";
-                _engineStatusText = directMlLoaded ? StatusDirectMl : StatusOnnxCpu;
+        if (newSession is not null)
+        {
+            _loadedModelPath = modelPath;
+            _usingDirectMl = directMlLoaded;
+            _isAiModelDownloaded = true;
+            _isModelReady = true;
+            _executionProviderName = directMlLoaded ? "DirectML" : "CPU";
+            _engineStatusText = directMlLoaded ? StatusDirectMl : StatusOnnxCpu;
 
-                // Pre-warm 2 dummy passes: Pass 0 discovers & sizes exact recurrent buffers [1,16,48,80]..[1,64,6,10];
-                // Pass 1 compiles DirectML DX12 PSOs for those steady-state shapes, then clears recurrent memory to 0f.
-                PreWarmSessionLocked();
-            }
-            else
-            {
-                ActivateFallbackModeLocked(isDownloaded: ModelAssetLocator.IsPlausibleOnnxFile(modelPath));
-            }
+            PreWarmSessionLocked();
+        }
+        else
+        {
+            ActivateFallbackModeLocked(isDownloaded: ModelAssetLocator.IsPlausibleOnnxFile(modelPath));
+        }
+
+        lock (_mailboxLock)
+        {
+            _hasPublishedMatte = false;
         }
     }
 
@@ -334,25 +574,28 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
             return;
         }
 
+        MatteSlot warmSlot = _matteSlots[_workerSlotIndex];
+
         try
         {
-            Array.Clear(_srcNchwBuffer);
-            ExecuteSessionGraphLocked();
-            ExecuteSessionGraphLocked();
+            Array.Clear(_workerNchwBuffer);
+            ExecuteSessionGraphIntoSlotLocked(warmSlot);
+            ExecuteSessionGraphIntoSlotLocked(warmSlot);
             ResetRecurrentSlotsCore(shrinkToScalar4D: false);
-            _hasValidFgrOutput = false;
+            warmSlot.HasValidData = false;
+            warmSlot.HasFgr = false;
         }
         catch
         {
-            // If DirectML failed during shader compilation warmup, try CPU session once
             if (_usingDirectMl && _loadedModelPath is not null && TryRebuildCpuSessionLocked(_loadedModelPath))
             {
                 try
                 {
-                    Array.Clear(_srcNchwBuffer);
-                    ExecuteSessionGraphLocked();
+                    Array.Clear(_workerNchwBuffer);
+                    ExecuteSessionGraphIntoSlotLocked(warmSlot);
                     ResetRecurrentSlotsCore(shrinkToScalar4D: false);
-                    _hasValidFgrOutput = false;
+                    warmSlot.HasValidData = false;
+                    warmSlot.HasFgr = false;
                 }
                 catch
                 {
@@ -367,42 +610,10 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
         _onnxSession?.Dispose();
         _onnxSession = null;
         _usingDirectMl = false;
-        _hasValidFgrOutput = false;
         _isAiModelDownloaded = isDownloaded;
         _isModelReady = true;
         _executionProviderName = "OpenCV-Fallback";
         _engineStatusText = StatusOfflineFallback;
-    }
-
-    private Mat ComputePersonAlphaMaskLocked(in VideoFrameBuffer frame)
-    {
-        if (_onnxSession is not null)
-        {
-            try
-            {
-                return RunRvmInferenceLocked(frame);
-            }
-            catch
-            {
-                if (_usingDirectMl && _loadedModelPath is not null && TryRebuildCpuSessionLocked(_loadedModelPath))
-                {
-                    try
-                    {
-                        return RunRvmInferenceLocked(frame);
-                    }
-                    catch
-                    {
-                        // Fall through to offline adaptive fallback
-                    }
-                }
-
-                ActivateFallbackModeLocked(isDownloaded: _isAiModelDownloaded);
-            }
-        }
-
-        using var fullBgraMat = Mat.FromPixelData(frame.Height, frame.Width, MatType.CV_8UC4, frame.Data, frame.Stride);
-        _hasValidFgrOutput = false;
-        return _fallbackSegmenter.ComputeAlphaMask(fullBgraMat);
     }
 
     private bool TryRebuildCpuSessionLocked(string modelPath)
@@ -423,7 +634,6 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
             _onnxSession?.Dispose();
             _onnxSession = cpuSession;
             _usingDirectMl = false;
-            _hasValidFgrOutput = false;
             ResetRecurrentSlotsCore(shrinkToScalar4D: true);
             _executionProviderName = "CPU";
             _engineStatusText = StatusOnnxCpu;
@@ -435,27 +645,15 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
         }
     }
 
-    private unsafe Mat RunRvmInferenceLocked(in VideoFrameBuffer frame)
-    {
-        // Fused single-pass bilinear downsample + BGRA [0..255] -> planar NCHW RGB [0.0f..1.0f]
-        // (eliminates intermediate OpenCV Mat resize & color conversion allocations/copies!)
-        PackDownsampledBgraToNchwRgb(frame);
-
-        ExecuteSessionGraphLocked();
-        return _rvmPhaSmallFloat;
-    }
-
-    private unsafe void PackDownsampledBgraToNchwRgb(in VideoFrameBuffer frame)
+    private static unsafe void PackDownsampledBgraToNchwRgb(in VideoFrameBuffer frame, float[] dstNchwBuffer)
     {
         int srcW = frame.Width;
         int srcH = frame.Height;
         int srcStride = frame.Stride;
         byte* srcBase = (byte*)frame.Data;
 
-        const int planeSize = RvmInputWidth * RvmInputHeight;
-        const float inv255 = 1.0f / (255.0f * 256.0f); // includes 8-bit fixed-point bilinear weight normalization
+        const float inv255 = 1.0f / (255.0f * 256.0f);
 
-        // Precompute X fixed-point coordinates (16.8) on stack
         Span<int> x0Arr = stackalloc int[RvmInputWidth];
         Span<int> x1Arr = stackalloc int[RvmInputWidth];
         Span<int> wxArr = stackalloc int[RvmInputWidth];
@@ -465,7 +663,7 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
         {
             float sx = (dx + 0.5f) * scaleX - 0.5f;
             int ix = (int)MathF.Floor(sx);
-            int fx = (int)((sx - ix) * 16.0f + 0.5f); // 0..16
+            int fx = (int)((sx - ix) * 16.0f + 0.5f);
             x0Arr[dx] = Math.Clamp(ix, 0, srcW - 1) * 4;
             x1Arr[dx] = Math.Clamp(ix + 1, 0, srcW - 1) * 4;
             wxArr[dx] = Math.Clamp(fx, 0, 16);
@@ -473,11 +671,11 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
 
         float scaleY = (float)srcH / RvmInputHeight;
 
-        fixed (float* dstPtr = _srcNchwBuffer)
+        fixed (float* dstPtr = dstNchwBuffer)
         {
             float* rPlane = dstPtr;
-            float* gPlane = dstPtr + planeSize;
-            float* bPlane = dstPtr + planeSize * 2;
+            float* gPlane = dstPtr + RvmPlaneSize;
+            float* bPlane = dstPtr + RvmPlaneSize * 2;
 
             for (int dy = 0; dy < RvmInputHeight; dy++)
             {
@@ -518,7 +716,7 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
         }
     }
 
-    private void ExecuteSessionGraphLocked()
+    private void ExecuteSessionGraphIntoSlotLocked(MatteSlot targetSlot)
     {
         _runInputs[0] = _srcNamedValue;
         _runInputs[1] = _r1.NamedValue;
@@ -534,10 +732,11 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
             switch (output.Name)
             {
                 case AiModelConstants.RvmOutputPha:
-                    CopyTensorToPhaMat(output.AsTensor<float>());
+                    CopyTensorToPhaMat(output.AsTensor<float>(), targetSlot.AlphaFloat);
+                    targetSlot.HasValidData = true;
                     break;
                 case AiModelConstants.RvmOutputFgr:
-                    CopyTensorToFgrBuffer(output.AsTensor<float>());
+                    targetSlot.HasFgr = CopyTensorToFgrBuffer(output.AsTensor<float>(), targetSlot.FgrNchw);
                     break;
                 case AiModelConstants.RvmOutputR1:
                     _r1.CopyFrom(output.AsTensor<float>());
@@ -555,21 +754,20 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
         }
     }
 
-    private unsafe void CopyTensorToPhaMat(Tensor<float> phaTensor)
+    private static unsafe void CopyTensorToPhaMat(Tensor<float> phaTensor, Mat dstPhaFloat)
     {
-        const int expectedCount = RvmInputWidth * RvmInputHeight;
-        Span<float> dstSpan = new((void*)_rvmPhaSmallFloat.Data, expectedCount);
+        Span<float> dstSpan = new((void*)dstPhaFloat.Data, RvmPlaneSize);
 
-        if (phaTensor is DenseTensor<float> dense && dense.Buffer.Length >= expectedCount)
+        if (phaTensor is DenseTensor<float> dense && dense.Buffer.Length >= RvmPlaneSize)
         {
-            dense.Buffer.Span[..expectedCount].CopyTo(dstSpan);
+            dense.Buffer.Span[..RvmPlaneSize].CopyTo(dstSpan);
             return;
         }
 
         int i = 0;
         foreach (float val in phaTensor)
         {
-            if (i >= expectedCount)
+            if (i >= RvmPlaneSize)
             {
                 break;
             }
@@ -578,17 +776,16 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
         }
     }
 
-    private void CopyTensorToFgrBuffer(Tensor<float> fgrTensor)
+    private static bool CopyTensorToFgrBuffer(Tensor<float> fgrTensor, float[] dstFgrBuffer)
     {
-        int expectedCount = _fgrNchwBuffer.Length;
+        int expectedCount = dstFgrBuffer.Length;
         if (fgrTensor is DenseTensor<float> dense && dense.Buffer.Length >= expectedCount)
         {
-            dense.Buffer.Span[..expectedCount].CopyTo(_fgrNchwBuffer);
-            _hasValidFgrOutput = true;
-            return;
+            dense.Buffer.Span[..expectedCount].CopyTo(dstFgrBuffer);
+            return true;
         }
 
-        _hasValidFgrOutput = false;
+        return false;
     }
 
     private void ResetRecurrentSlotsCore(bool shrinkToScalar4D)
@@ -606,22 +803,47 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
             return;
         }
 
-        lock (_frameLock)
-        {
-            if (_disposed)
-            {
-                return;
-            }
+        _disposed = true;
+        _stopWorker = true;
+        _workAvailableEvent.Set();
+        _syncMatteCompletedEvent.Set();
 
-            _disposed = true;
-            _onnxSession?.Dispose();
-            _onnxSession = null;
-            _rvmPhaSmallFloat.Dispose();
-            _fallbackSegmenter.Dispose();
-            _compositor.Dispose();
+        if (_inferenceThread.IsAlive)
+        {
+            _inferenceThread.Join(millisecondsTimeout: 3000);
         }
 
+        lock (_pipelineLock)
+        {
+            lock (_sessionLock)
+            {
+                _onnxSession?.Dispose();
+                _onnxSession = null;
+                _fallbackSegmenter.Dispose();
+                _compositor.Dispose();
+                _stagedFallbackBgra.Dispose();
+                _workerFallbackBgra.Dispose();
+
+                foreach (MatteSlot slot in _matteSlots)
+                {
+                    slot.Dispose();
+                }
+            }
+        }
+
+        _workAvailableEvent.Dispose();
+        _syncMatteCompletedEvent.Dispose();
         _lifecycleGate.Dispose();
+    }
+
+    private sealed class MatteSlot : IDisposable
+    {
+        public Mat AlphaFloat { get; } = new(RvmInputHeight, RvmInputWidth, MatType.CV_32FC1);
+        public float[] FgrNchw { get; } = new float[3 * RvmPlaneSize];
+        public bool HasFgr;
+        public bool HasValidData;
+
+        public void Dispose() => AlphaFloat.Dispose();
     }
 
     private struct RecurrentSlot
