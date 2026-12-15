@@ -78,13 +78,7 @@ jobs:
         shell: pwsh
         run: dotnet build MirrorCamera.sln -c Release -p:Platform=x64 --no-restore
 
-      - name: Run unit & integration tests (dotnet test)
-        shell: pwsh
-        run: >-
-          dotnet test tests/MirrorCamera.Tests/MirrorCamera.Tests.csproj
-          -c Release -p:Platform=x64 --no-build --verbosity normal
-
-      - name: Package Release ZIP artifact
+      - name: Package MIT Release ZIP (source-clean, no GPL/AGPL model weights bundled)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -109,9 +103,62 @@ jobs:
           Copy-Item -Force 'artifacts/native/MirrorCameraVCam.dll' (Join-Path $stageDir 'MirrorCameraVCam.dll')
           Copy-Item -Force 'README.md' (Join-Path $stageDir 'README.md')
           Copy-Item -Force 'LICENSE' (Join-Path $stageDir 'LICENSE')
+          Copy-Item -Force 'THIRD_PARTY_NOTICES.md' (Join-Path $stageDir 'THIRD_PARTY_NOTICES.md')
+
+          # Ensure no optional ONNX model weights are bundled in the MIT release archive
+          $modelsDir = Join-Path $stageDir 'Models'
+          if (Test-Path $modelsDir) {
+            Remove-Item -Recurse -Force $modelsDir
+          }
 
           Compress-Archive -Path "$stageDir\*" -DestinationPath $zipPath -Force
           Get-Item $zipPath | Format-Table Name, Length
+
+      - name: Cache ONNX RVM test model (used only by dotnet test, not packaged)
+        id: cache-rvm
+        uses: actions/cache@v4
+        with:
+          path: artifacts/models/rvm_mobilenetv3_fp32.onnx
+          key: rvm-mobilenetv3-fp32-88D4531297118F595BF2FD60F6F566AEC2E559393802D1F436C380F0CBBD2828
+
+      - name: Fetch and verify ONNX RVM test model for AiSegmentationTests
+        if: steps.cache-rvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $modelDir = 'artifacts/models'
+          $modelPath = Join-Path $modelDir 'rvm_mobilenetv3_fp32.onnx'
+          $expectedSha256 = '88D4531297118F595BF2FD60F6F566AEC2E559393802D1F436C380F0CBBD2828'
+          $url = 'https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx'
+
+          New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
+
+          $downloaded = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $modelPath -UseBasicParsing
+              $actualSha256 = (Get-FileHash -Path $modelPath -Algorithm SHA256).Hash
+              if ($actualSha256 -eq $expectedSha256) {
+                $downloaded = $true
+                break
+              }
+              Write-Warning "Attempt ${attempt}: SHA-256 mismatch (got $actualSha256)"
+            }
+            catch {
+              Write-Warning "Attempt ${attempt} download error: $($_.Exception.Message)"
+            }
+            Start-Sleep -Seconds 3
+          }
+
+          if (-not $downloaded) {
+            throw "Failed to download and SHA-256 verify $modelPath"
+          }
+
+      - name: Run full unit & integration test suite (dotnet test)
+        shell: pwsh
+        run: >-
+          dotnet test tests/MirrorCamera.Tests/MirrorCamera.Tests.csproj
+          -c Release -p:Platform=x64 --no-build --verbosity normal
 
       - name: Upload MirrorCamera Release ZIP
         uses: actions/upload-artifact@v4
