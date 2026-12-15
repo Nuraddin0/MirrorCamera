@@ -7,15 +7,39 @@ internal static class ModelAssetLocator
 {
     private const long MinValidOnnxBytes = 1_000_000L;
 
+    // Secondary Semantic Person Gate Model (YOLO11n-seg COCO person class 0, ~11.17 MB)
+    public const string PersonGateModelFileName = "yolo11n-seg.onnx";
+    public const string PersonGateModelDownloadUrl = "https://huggingface.co/unileon-robotics/YOLO11-ONNX/resolve/main/yolo11n-seg.onnx";
+    public const long PersonGateModelExpectedBytes = 11_721_598L;
+    public const string PersonGateModelSha256 = "F2616A376C3999DFECAD4E1E4488C7A2729EDF1C74081E74FDC9BDFF4A1D6547";
+
     public static string? ResolveExistingModelPath(string? customOverridePath = null)
+        => ResolveModelByFileName(AiModelConstants.RvmModelFileName, customOverridePath);
+
+    public static string? ResolveExistingPersonGateModelPath(string? rvmModelPath = null)
+    {
+        string? siblingOverride = null;
+        if (!string.IsNullOrWhiteSpace(rvmModelPath))
+        {
+            string? dir = Path.GetDirectoryName(rvmModelPath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                siblingOverride = Path.Combine(dir, PersonGateModelFileName);
+            }
+        }
+
+        return ResolveModelByFileName(PersonGateModelFileName, siblingOverride);
+    }
+
+    private static string? ResolveModelByFileName(string fileName, string? customOverridePath)
     {
         if (!string.IsNullOrWhiteSpace(customOverridePath) && IsPlausibleOnnxFile(customOverridePath))
         {
             return customOverridePath;
         }
 
-        // 1. %LOCALAPPDATA%\MirrorCamera\Models\rvm_mobilenetv3_fp32.onnx
-        string? userCacheCandidate = TryGetUserModelFilePath();
+        // 1. %LOCALAPPDATA%\MirrorCamera\Models\<fileName>
+        string? userCacheCandidate = TryGetUserModelFilePath(fileName);
         if (userCacheCandidate is not null && IsPlausibleOnnxFile(userCacheCandidate))
         {
             return userCacheCandidate;
@@ -25,8 +49,8 @@ internal static class ModelAssetLocator
         string baseDir = AppContext.BaseDirectory;
         string[] appCandidates =
         [
-            Path.Combine(baseDir, "Models", AiModelConstants.RvmModelFileName),
-            Path.Combine(baseDir, AiModelConstants.RvmModelFileName)
+            Path.Combine(baseDir, "Models", fileName),
+            Path.Combine(baseDir, fileName)
         ];
 
         foreach (string candidate in appCandidates)
@@ -38,7 +62,7 @@ internal static class ModelAssetLocator
         }
 
         // 3. Walk up parent directories from BaseDirectory and CurrentDirectory checking artifacts\models\
-        string? searchRootsFound = SearchParentHierarchy(baseDir) ?? SearchParentHierarchy( TryGetCurrentDirectory() );
+        string? searchRootsFound = SearchParentHierarchy(baseDir, fileName) ?? SearchParentHierarchy(TryGetCurrentDirectory(), fileName);
         if (searchRootsFound is not null)
         {
             return TryStageToUserCache(searchRootsFound, userCacheCandidate);
@@ -95,15 +119,45 @@ internal static class ModelAssetLocator
         }
     }
 
-    public static async Task<string> DownloadRvmModelAsync(
+    public static Task<string> DownloadRvmModelAsync(
         HttpClient httpClient,
         IProgress<double>? progress = null,
         CancellationToken ct = default)
+        => DownloadVerifiedModelAsync(
+            httpClient,
+            AiModelConstants.RvmModelDownloadUrl,
+            AiModelConstants.RvmModelFileName,
+            AiModelConstants.RvmModelExpectedBytes,
+            AiModelConstants.RvmModelSha256,
+            progress,
+            ct);
+
+    public static Task<string> DownloadPersonGateModelAsync(
+        HttpClient httpClient,
+        IProgress<double>? progress = null,
+        CancellationToken ct = default)
+        => DownloadVerifiedModelAsync(
+            httpClient,
+            PersonGateModelDownloadUrl,
+            PersonGateModelFileName,
+            PersonGateModelExpectedBytes,
+            PersonGateModelSha256,
+            progress,
+            ct);
+
+    private static async Task<string> DownloadVerifiedModelAsync(
+        HttpClient httpClient,
+        string downloadUrl,
+        string fileName,
+        long expectedBytes,
+        string expectedSha256,
+        IProgress<double>? progress,
+        CancellationToken ct)
     {
         string targetDir = ResolveWritableModelsDirectory();
         Directory.CreateDirectory(targetDir);
 
-        string destinationPath = Path.Combine(targetDir, AiModelConstants.RvmModelFileName);
+        string destinationPath = Path.Combine(targetDir, fileName);
         string tempPath = $"{destinationPath}.{Guid.NewGuid():N}.tmp";
 
         try
@@ -111,12 +165,12 @@ internal static class ModelAssetLocator
             progress?.Report(0.0);
 
             using HttpResponseMessage response = await httpClient
-                .GetAsync(AiModelConstants.RvmModelDownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct)
+                .GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct)
                 .ConfigureAwait(false);
 
             response.EnsureSuccessStatusCode();
 
-            long totalBytes = response.Content.Headers.ContentLength ?? AiModelConstants.RvmModelExpectedBytes;
+            long totalBytes = response.Content.Headers.ContentLength ?? expectedBytes;
 
             await using Stream networkStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             using IncrementalHash sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -150,10 +204,10 @@ internal static class ModelAssetLocator
             }
 
             string actualHash = Convert.ToHexString(sha256.GetHashAndReset());
-            if (!string.Equals(actualHash, AiModelConstants.RvmModelSha256, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException(
-                    $"Downloaded ONNX model SHA256 mismatch. Expected {AiModelConstants.RvmModelSha256}, got {actualHash}.");
+                    $"Downloaded ONNX model '{fileName}' SHA256 mismatch. Expected {expectedSha256}, got {actualHash}.");
             }
 
             File.Move(tempPath, destinationPath, overwrite: true);
@@ -185,7 +239,7 @@ internal static class ModelAssetLocator
         }
     }
 
-    private static string? TryGetUserModelFilePath()
+    private static string? TryGetUserModelFilePath(string fileName)
     {
         try
         {
@@ -195,7 +249,7 @@ internal static class ModelAssetLocator
                 return null;
             }
 
-            return Path.Combine(dir, AiModelConstants.RvmModelFileName);
+            return Path.Combine(dir, fileName);
         }
         catch
         {
@@ -215,7 +269,7 @@ internal static class ModelAssetLocator
         }
     }
 
-    private static string? SearchParentHierarchy(string? startDirectory)
+    private static string? SearchParentHierarchy(string? startDirectory, string fileName)
     {
         if (string.IsNullOrWhiteSpace(startDirectory))
         {
@@ -227,13 +281,13 @@ internal static class ModelAssetLocator
             DirectoryInfo? current = new(startDirectory);
             for (int depth = 0; depth < 9 && current is not null; depth++)
             {
-                string artifactsCandidate = Path.Combine(current.FullName, "artifacts", "models", AiModelConstants.RvmModelFileName);
+                string artifactsCandidate = Path.Combine(current.FullName, "artifacts", "models", fileName);
                 if (IsPlausibleOnnxFile(artifactsCandidate))
                 {
                     return artifactsCandidate;
                 }
 
-                string modelsCandidate = Path.Combine(current.FullName, "Models", AiModelConstants.RvmModelFileName);
+                string modelsCandidate = Path.Combine(current.FullName, "Models", fileName);
                 if (IsPlausibleOnnxFile(modelsCandidate))
                 {
                     return modelsCandidate;

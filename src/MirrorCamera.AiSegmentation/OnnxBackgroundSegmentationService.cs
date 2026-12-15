@@ -43,12 +43,10 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
     private bool _initAttempted;
     private volatile bool _disposed;
 
-    // Input staging buffer (pipeline writes) -> worker input buffer (ONNX reads exclusively)
-    private readonly float[] _stagedNchwBuffer = new float[3 * RvmPlaneSize];
+    // Single crisp 640x480 BGRA staging frame (pipeline resizes once in ~0.4ms; worker packs BOTH YOLO 640x480 & RVM 320x192!)
+    private readonly Mat _stagedInput640x480 = new(YoloPersonGateSegmenter.InputHeight, YoloPersonGateSegmenter.InputWidth, MatType.CV_8UC4);
+    private readonly Mat _workerInput640x480 = new(YoloPersonGateSegmenter.InputHeight, YoloPersonGateSegmenter.InputWidth, MatType.CV_8UC4);
     private readonly float[] _workerNchwBuffer = new float[3 * RvmPlaneSize];
-    private readonly Mat _stagedFallbackBgra = new(RvmInputHeight, RvmInputWidth, MatType.CV_8UC4);
-    private readonly Mat _workerFallbackBgra = new(RvmInputHeight, RvmInputWidth, MatType.CV_8UC4);
-    private bool _stagedHasFallbackBgra;
 
     private readonly DenseTensor<float> _srcTensor;
     private readonly NamedOnnxValue _srcNamedValue;
@@ -82,6 +80,7 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
     private long _lastDispatchStamp;
 
     private readonly AdaptivePortraitFallbackSegmenter _fallbackSegmenter = new();
+    private readonly YoloPersonGateSegmenter _personGateSegmenter = new();
     private readonly BackgroundCompositor _compositor = new();
 
     private volatile bool _isModelReady;
@@ -155,24 +154,43 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
         await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            string? existing = ModelAssetLocator.ResolveExistingModelPath(_customModelOverridePath);
-            if (existing is not null && ModelAssetLocator.VerifySha256(existing, AiModelConstants.RvmModelSha256))
-            {
-                progress?.Report(1.0);
-                await Task.Run(() => TryLoadOnnxSession(existing), ct).ConfigureAwait(false);
-                return _onnxSession is not null;
-            }
-
             using HttpClient httpClient = new()
             {
                 Timeout = TimeSpan.FromMinutes(5)
             };
 
-            string downloadedPath = await ModelAssetLocator
-                .DownloadRvmModelAsync(httpClient, progress, ct)
-                .ConfigureAwait(false);
+            string? rvmPath = ModelAssetLocator.ResolveExistingModelPath(_customModelOverridePath);
+            if (rvmPath is null || !ModelAssetLocator.VerifySha256(rvmPath, AiModelConstants.RvmModelSha256))
+            {
+                var rvmProgress = progress is null ? null : new Progress<double>(p => progress.Report(p * 0.55));
+                rvmPath = await ModelAssetLocator
+                    .DownloadRvmModelAsync(httpClient, rvmProgress, ct)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                progress?.Report(0.55);
+            }
 
-            await Task.Run(() => TryLoadOnnxSession(downloadedPath), ct).ConfigureAwait(false);
+            // Also ensure the secondary YOLO11n-seg Semantic Person Gate model is present
+            string? gatePath = ModelAssetLocator.ResolveExistingPersonGateModelPath(rvmPath);
+            if (gatePath is null || !ModelAssetLocator.VerifySha256(gatePath, ModelAssetLocator.PersonGateModelSha256))
+            {
+                try
+                {
+                    var gateProgress = progress is null ? null : new Progress<double>(p => progress.Report(0.55 + p * 0.45));
+                    await ModelAssetLocator
+                        .DownloadPersonGateModelAsync(httpClient, gateProgress, ct)
+                        .ConfigureAwait(false);
+                }
+                catch
+                {
+                    // RVM still works cleanly even if secondary gate download fails offline
+                }
+            }
+
+            progress?.Report(1.0);
+            await Task.Run(() => TryLoadOnnxSession(rvmPath), ct).ConfigureAwait(false);
             return _onnxSession is not null;
         }
         catch (OperationCanceledException)
@@ -237,27 +255,13 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
 
             if (shouldDispatchAsync)
             {
-                bool useFallback = _onnxSession is null;
-                if (useFallback)
-                {
-                    using var fullMat = Mat.FromPixelData(frameInPlace.Height, frameInPlace.Width, MatType.CV_8UC4, frameInPlace.Data, frameInPlace.Stride);
-                    lock (_mailboxLock)
-                    {
-                        Cv2.Resize(fullMat, _stagedFallbackBgra, new Size(RvmInputWidth, RvmInputHeight), 0, 0, InterpolationFlags.Linear);
-                        _stagedHasFallbackBgra = true;
-                    }
-                }
-                else
-                {
-                    PackDownsampledBgraToNchwRgb(frameInPlace, _stagedNchwBuffer);
-                    lock (_mailboxLock)
-                    {
-                        _stagedHasFallbackBgra = false;
-                    }
-                }
-
+                // Single fast Linear resize to 640x480 (~0.45ms at 1080p) — worker extracts both
+                // crisp 640x480 YOLO11n-seg and 320x192 RVM tensors completely off the video thread!
+                using var fullMat = Mat.FromPixelData(frameInPlace.Height, frameInPlace.Width, MatType.CV_8UC4, frameInPlace.Data, frameInPlace.Stride);
                 lock (_mailboxLock)
                 {
+                    Cv2.Resize(fullMat, _stagedInput640x480, new Size(YoloPersonGateSegmenter.InputWidth, YoloPersonGateSegmenter.InputHeight), 0, 0, InterpolationFlags.Linear);
+
                     if (needSyncFirstMatte)
                     {
                         _syncMatteCompletedEvent.Reset();
@@ -342,7 +346,6 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
 
             while (!_stopWorker)
             {
-                bool useFallbackInput;
                 bool doReset;
 
                 lock (_mailboxLock)
@@ -356,16 +359,7 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
                     _hasPendingWork = false;
                     doReset = _pendingTemporalReset;
                     _pendingTemporalReset = false;
-                    useFallbackInput = _stagedHasFallbackBgra;
-
-                    if (useFallbackInput)
-                    {
-                        _stagedFallbackBgra.CopyTo(_workerFallbackBgra);
-                    }
-                    else
-                    {
-                        Buffer.BlockCopy(_stagedNchwBuffer, 0, _workerNchwBuffer, 0, _workerNchwBuffer.Length * sizeof(float));
-                    }
+                    _stagedInput640x480.CopyTo(_workerInput640x480);
                 }
 
                 MatteSlot targetSlot = _matteSlots[_workerSlotIndex];
@@ -380,10 +374,11 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
                     if (doReset)
                     {
                         ResetRecurrentSlotsCore(shrinkToScalar4D: false);
+                        _personGateSegmenter.Reset();
                         _fallbackSegmenter.Reset();
                     }
 
-                    RunWorkerInferenceIntoSlotLocked(targetSlot, useFallbackInput);
+                    RunWorkerInferenceIntoSlotLocked(targetSlot);
                 }
 
                 lock (_mailboxLock)
@@ -403,13 +398,23 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
         }
     }
 
-    private void RunWorkerInferenceIntoSlotLocked(MatteSlot targetSlot, bool useFallbackInput)
+    private void RunWorkerInferenceIntoSlotLocked(MatteSlot targetSlot)
     {
-        if (!useFallbackInput && _onnxSession is not null)
+        if (_onnxSession is not null)
         {
+            var workerFrame = new VideoFrameBuffer
+            {
+                Data = _workerInput640x480.Data,
+                Width = _workerInput640x480.Width,
+                Height = _workerInput640x480.Height,
+                Stride = (int)_workerInput640x480.Step(),
+                Format = PixelFormatType.Bgra32
+            };
+            PackDownsampledBgraToNchwRgb(workerFrame, _workerNchwBuffer);
+
             try
             {
-                ExecuteSessionGraphIntoSlotLocked(targetSlot);
+                ExecuteSessionGraphIntoSlotLocked(targetSlot, applySemanticGate: true);
                 return;
             }
             catch
@@ -418,7 +423,7 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
                 {
                     try
                     {
-                        ExecuteSessionGraphIntoSlotLocked(targetSlot);
+                        ExecuteSessionGraphIntoSlotLocked(targetSlot, applySemanticGate: true);
                         return;
                     }
                     catch
@@ -431,7 +436,7 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
             }
         }
 
-        Mat fallbackMask = _fallbackSegmenter.ComputeAlphaMask(_workerFallbackBgra);
+        Mat fallbackMask = _fallbackSegmenter.ComputeAlphaMask(_workerInput640x480);
         Cv2.Resize(fallbackMask, targetSlot.AlphaFloat, new Size(RvmInputWidth, RvmInputHeight), 0, 0, InterpolationFlags.Linear);
         targetSlot.HasFgr = false;
         targetSlot.HasValidData = true;
@@ -555,6 +560,14 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
             _engineStatusText = directMlLoaded ? StatusDirectMl : StatusOnnxCpu;
 
             PreWarmSessionLocked();
+
+            // Load secondary YOLO11n-seg Semantic Person Gate to eliminate false positives on
+            // black curtains, dark chairs, and background clutter.
+            string? personGatePath = ModelAssetLocator.ResolveExistingPersonGateModelPath(modelPath);
+            if (personGatePath is not null)
+            {
+                _personGateSegmenter.TryLoad(personGatePath, hardwareGpus);
+            }
         }
         else
         {
@@ -579,8 +592,8 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
         try
         {
             Array.Clear(_workerNchwBuffer);
-            ExecuteSessionGraphIntoSlotLocked(warmSlot);
-            ExecuteSessionGraphIntoSlotLocked(warmSlot);
+            ExecuteSessionGraphIntoSlotLocked(warmSlot, applySemanticGate: false);
+            ExecuteSessionGraphIntoSlotLocked(warmSlot, applySemanticGate: false);
             ResetRecurrentSlotsCore(shrinkToScalar4D: false);
             warmSlot.HasValidData = false;
             warmSlot.HasFgr = false;
@@ -592,7 +605,7 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
                 try
                 {
                     Array.Clear(_workerNchwBuffer);
-                    ExecuteSessionGraphIntoSlotLocked(warmSlot);
+                    ExecuteSessionGraphIntoSlotLocked(warmSlot, applySemanticGate: false);
                     ResetRecurrentSlotsCore(shrinkToScalar4D: false);
                     warmSlot.HasValidData = false;
                     warmSlot.HasFgr = false;
@@ -716,7 +729,7 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
         }
     }
 
-    private void ExecuteSessionGraphIntoSlotLocked(MatteSlot targetSlot)
+    private void ExecuteSessionGraphIntoSlotLocked(MatteSlot targetSlot, bool applySemanticGate)
     {
         _runInputs[0] = _srcNamedValue;
         _runInputs[1] = _r1.NamedValue;
@@ -751,6 +764,13 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
                     _r4.CopyFrom(output.AsTensor<float>());
                     break;
             }
+        }
+
+        // Fuse RVM's fine hair alpha matte with YOLO11n-seg's semantic COCO 'person' gate
+        // using the crisp native 640x480 frame on this async GPU worker thread!
+        if (applySemanticGate && targetSlot.HasValidData && _personGateSegmenter.IsLoaded)
+        {
+            _personGateSegmenter.ApplySemanticGateFromBgra640x480(_workerInput640x480, RvmInputWidth, RvmInputHeight, targetSlot.AlphaFloat);
         }
     }
 
@@ -819,10 +839,11 @@ public sealed class OnnxBackgroundSegmentationService : IBackgroundSegmentationS
             {
                 _onnxSession?.Dispose();
                 _onnxSession = null;
+                _personGateSegmenter.Dispose();
                 _fallbackSegmenter.Dispose();
                 _compositor.Dispose();
-                _stagedFallbackBgra.Dispose();
-                _workerFallbackBgra.Dispose();
+                _stagedInput640x480.Dispose();
+                _workerInput640x480.Dispose();
 
                 foreach (MatteSlot slot in _matteSlots)
                 {
