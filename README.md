@@ -45,7 +45,7 @@ Mirror, blur your background with zero-lag dual-stage on-device AI, remove low-l
 | `src/MirrorCamera.VideoEngine` | DirectShow UVC capture (`MJPG` 30 FPS negotiation + headless synthetic camera), AVX2/OpenCV effects processor, and video pipeline orchestrator. |
 | `src/MirrorCamera.AiSegmentation` | Dual-stage ONNX Runtime (DirectML → CPU) RVM + YOLO11n-seg async segmentation engine, DXGI GPU selector, SHA-256 model downloader, AVX2 compositor, and offline portrait fallback. |
 | `src/MirrorCamera.AudioEngine` | NAudio WASAPI audio routing, RNNoise neural denoiser, Spectral Wiener fallback, 80 Hz biquad HPF, and voice gate/limiter. |
-| `src/MirrorCamera.VirtualCam` | Double-buffered shared-memory publisher, HKCU/HKLM `regsvr32` virtual camera installer, and 4-point live diagnostics. |
+| `src/MirrorCamera.VirtualCam` | Double-buffered shared-memory publisher, COM virtual camera installer, and 4-point live diagnostics. |
 | `src/MirrorCamera.Infrastructure` | Atomic JSON persistence for app preferences and preset profiles. |
 | `src/MirrorCamera.App` | WPF Studio UI (`MainWindow`), floating PiP talker window (`OverlayCameraWindow`), 1 Hz CPU/GPU resource monitor, and Windows system tray host. |
 | `tests/MirrorCamera.Tests` | Automated xUnit suite covering core contracts, video effects, AI segmentation, audio DSP, JSON persistence, and DirectShow virtual camera IPC. |
@@ -107,8 +107,8 @@ dotnet test tests\MirrorCamera.Tests\MirrorCamera.Tests.csproj -c Release -p:Pla
 
 When you enable AI Background Blur and download the optional AI models inside the app, MirrorCamera downloads and SHA-256 verifies:
 
-1. **Robust Video Matting (`rvm_mobilenetv3_fp32.onnx`, ~14.3 MB)** — from [RobustVideoMatting v1.0.0](https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx) (SHA-256: `88D4531297118F595BF2FD60F6F566AEC2E559393802D1F436C380F0CBBD2828`)
-2. **YOLO11n-seg Semantic Person Gate (`yolo11n-seg.onnx`, ~11.2 MB)** — from [unileon-robotics/YOLO11-ONNX](https://huggingface.co/unileon-robotics/YOLO11-ONNX/resolve/main/yolo11n-seg.onnx) (SHA-256: `F2616A376C3999DFECAD4E1E4488C7A2729EDF1C74081E74FDC9BDFF4A1D6547`)
+1. **Robust Video Matting (`rvm_mobilenetv3_fp32.onnx`, ~14.3 MB)** — from [PeterL1n/RobustVideoMatting](https://github.com/PeterL1n/RobustVideoMatting) (v1.0.0, SHA-256: `88D4531297118F595BF2FD60F6F566AEC2E559393802D1F436C380F0CBBD2828`)
+2. **YOLO11n-seg Semantic Person Gate (`yolo11n-seg.onnx`, ~11.2 MB)** — from [unileon-robotics/YOLO11-ONNX](https://huggingface.co/unileon-robotics/YOLO11-ONNX) (SHA-256: `F2616A376C3999DFECAD4E1E4488C7A2729EDF1C74081E74FDC9BDFF4A1D6547`)
 
 Models are cached in `%LOCALAPPDATA%\MirrorCamera\Models\`. Without downloaded models, MirrorCamera remains fully functional and uses an offline adaptive portrait fallback segmenter. Note that these optional runtime-downloaded models are governed by their upstream third-party licenses (**Robust Video Matting: GPL-3.0**, **Ultralytics YOLO11n-seg: AGPL-3.0**) and are not committed to this repository or bundled into MIT binary releases.
 
@@ -123,20 +123,6 @@ Models are cached in `%LOCALAPPDATA%\MirrorCamera\Models\`. Without downloaded m
 3. Ensure the **Virtual Cam Live** pill in the header is **ON**.
 4. In **Zoom**, **Microsoft Teams**, **Google Meet**, or **OBS Studio**, open **Camera / Video Settings** and select **`MirrorCamera Virtual Camera`**.
    - If your conferencing app was already open before registering, reopen its Camera Settings or restart it so Windows refreshes the DirectShow camera list.
-
-### Manual `regsvr32` Commands (Optional)
-
-```powershell
-# Current User (no admin required)
-regsvr32 /s /n /i:user "$env:LOCALAPPDATA\MirrorCamera\VirtualCam\MirrorCameraVCam.dll"
-
-# System-Wide (run PowerShell as Administrator)
-regsvr32 /s "$env:LOCALAPPDATA\MirrorCamera\VirtualCam\MirrorCameraVCam.dll"
-
-# Unregister
-regsvr32 /s /u /n /i:user "$env:LOCALAPPDATA\MirrorCamera\VirtualCam\MirrorCameraVCam.dll"
-regsvr32 /s /u "$env:LOCALAPPDATA\MirrorCamera\VirtualCam\MirrorCameraVCam.dll"
-```
 
 ---
 
