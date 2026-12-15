@@ -36,12 +36,14 @@ public sealed class SystemTrayService : ISystemTrayService
 
     private ContextMenu? _trayMenu;
     private MenuItem? _miVcam;
+    private MenuItem? _miOverlay;
     private MenuItem? _miMirror;
     private MenuItem? _miBlur;
     private MenuItem? _miAudio;
 
     public event EventHandler? ShowStudioRequested;
     public event EventHandler? ToggleVirtualCameraRequested;
+    public event EventHandler? ToggleScreenOverlayRequested;
     public event EventHandler? ToggleMirrorRequested;
     public event EventHandler? ToggleBlurRequested;
     public event EventHandler? ToggleAudioDenoiseRequested;
@@ -115,6 +117,14 @@ public sealed class SystemTrayService : ISystemTrayService
         Shell_NotifyIconW(NIM_MODIFY, ref data);
     }
 
+    public void UpdateScreenOverlayState(bool isOverlayVisible)
+    {
+        if (!_disposed && _miOverlay is not null)
+        {
+            _miOverlay.IsChecked = isOverlayVisible;
+        }
+    }
+
     public void ShowNotification(string title, string message)
     {
         if (!_isAdded || _messageWindow is null || _disposed)
@@ -140,6 +150,9 @@ public sealed class SystemTrayService : ISystemTrayService
         _miVcam = new MenuItem { Header = "Virtual Camera" };
         _miVcam.Click += (_, _) => ToggleVirtualCameraRequested?.Invoke(this, EventArgs.Empty);
 
+        _miOverlay = new MenuItem { Header = "Show Screen Camera Overlay" };
+        _miOverlay.Click += (_, _) => ToggleScreenOverlayRequested?.Invoke(this, EventArgs.Empty);
+
         _miMirror = new MenuItem { Header = "Mirror Camera" };
         _miMirror.Click += (_, _) => ToggleMirrorRequested?.Invoke(this, EventArgs.Empty);
 
@@ -155,6 +168,7 @@ public sealed class SystemTrayService : ISystemTrayService
         _trayMenu.Items.Add(miOpen);
         _trayMenu.Items.Add(new Separator { Background = System.Windows.Media.Brushes.DarkSlateGray, Margin = new Thickness(4, 3, 4, 3) });
         _trayMenu.Items.Add(_miVcam);
+        _trayMenu.Items.Add(_miOverlay);
         _trayMenu.Items.Add(_miMirror);
         _trayMenu.Items.Add(_miBlur);
         _trayMenu.Items.Add(_miAudio);

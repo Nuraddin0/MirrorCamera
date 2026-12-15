@@ -435,12 +435,24 @@
 
                             <ToggleButton Style="{StaticResource DockTogglePillStyle}"
                                           IsChecked="{Binding AudioDenoiseEnabled}"
+                                          Margin="0,0,6,0"
                                           ToolTip="Remove Microphone Background Noise">
                                 <StackPanel Orientation="Horizontal">
                                     <Viewbox Width="13.5" Height="13.5" Margin="0,0,5,0">
                                         <Path Data="{StaticResource IconMic}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
                                     </Viewbox>
                                     <TextBlock Text="Mic AI" />
+                                </StackPanel>
+                            </ToggleButton>
+
+                            <ToggleButton Style="{StaticResource DockTogglePillStyle}"
+                                          IsChecked="{Binding IsScreenOverlayEnabled}"
+                                          ToolTip="Show Floating Picture-in-Picture Camera Overlay for Screen Recordings">
+                                <StackPanel Orientation="Horizontal">
+                                    <Viewbox Width="13.5" Height="13.5" Margin="0,0,5,0">
+                                        <Path Data="{StaticResource IconPiPOverlay}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                    </Viewbox>
+                                    <TextBlock Text="Screen Cam" />
                                 </StackPanel>
                             </ToggleButton>
                         </StackPanel>

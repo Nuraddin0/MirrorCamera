@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     private bool _isDraggingPtzPad;
 
     private Line? _splitDividerLine;
+    private OverlayCameraWindow? _overlayWindow;
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -37,10 +38,12 @@ public partial class MainWindow : Window
 
         SourceInitialized += OnWindowSourceInitialized;
         Closing += OnWindowClosing;
+        Closed += OnWindowClosed;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
 
         _viewModel.RequestShowWindow += (_, _) => RestoreFromTray();
         _viewModel.RequestHideToTray += (_, _) => MinimizeToTray();
+        _viewModel.ScreenOverlayVisibilityChanged += (_, visible) => SetScreenOverlayVisible(visible);
         _viewModel.RequestExplicitExit += (_, _) =>
         {
             _explicitExitRequested = true;
@@ -83,6 +86,28 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
             MinimizeToTray();
+        }
+    }
+
+    private void OnWindowClosed(object? sender, EventArgs e)
+    {
+        if (_overlayWindow is not null)
+        {
+            _overlayWindow.ForceClose();
+            _overlayWindow = null;
+        }
+    }
+
+    private void SetScreenOverlayVisible(bool visible)
+    {
+        if (visible)
+        {
+            _overlayWindow ??= new OverlayCameraWindow(_viewModel);
+            _overlayWindow.Show();
+        }
+        else
+        {
+            _overlayWindow?.Hide();
         }
     }
 

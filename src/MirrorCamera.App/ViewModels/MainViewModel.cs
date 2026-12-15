@@ -118,6 +118,7 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
     public event EventHandler? RequestShowWindow;
     public event EventHandler? RequestHideToTray;
     public event EventHandler? RequestExplicitExit;
+    public event EventHandler<bool>? ScreenOverlayVisibilityChanged;
 
     // Collections
     public ObservableCollection<CameraDeviceInfo> Cameras { get; } = [];
@@ -341,6 +342,23 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
             if (SetProperty(ref _isSplitCompareEnabled, value))
             {
                 PushVideoEffectState();
+            }
+        }
+    }
+
+    private bool _isScreenOverlayEnabled;
+    public bool IsScreenOverlayEnabled
+    {
+        get => _isScreenOverlayEnabled;
+        set
+        {
+            if (SetProperty(ref _isScreenOverlayEnabled, value))
+            {
+                if (_trayService is SystemTrayService concreteTray)
+                {
+                    concreteTray.UpdateScreenOverlayState(value);
+                }
+                ScreenOverlayVisibilityChanged?.Invoke(this, value);
             }
         }
     }
@@ -1792,6 +1810,12 @@ public sealed class MainViewModel : ObservableObject, IAsyncDisposable
 
         _trayService.ToggleVirtualCameraRequested += (_, _) =>
             Application.Current?.Dispatcher.BeginInvoke(() => IsVCamStreaming = !IsVCamStreaming);
+
+        if (_trayService is SystemTrayService concreteTray)
+        {
+            concreteTray.ToggleScreenOverlayRequested += (_, _) =>
+                Application.Current?.Dispatcher.BeginInvoke(() => IsScreenOverlayEnabled = !IsScreenOverlayEnabled);
+        }
 
         _trayService.ToggleMirrorRequested += (_, _) =>
             Application.Current?.Dispatcher.BeginInvoke(() => MirrorHorizontal = !MirrorHorizontal);

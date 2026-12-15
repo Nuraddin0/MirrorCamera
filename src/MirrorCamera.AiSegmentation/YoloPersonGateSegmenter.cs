@@ -41,8 +41,8 @@ internal sealed class YoloPersonGateSegmenter : IDisposable
     private readonly NamedOnnxValue[] _runInputs;
 
     private readonly Mat _rawMask120x160 = new(ProtoHeight, ProtoWidth, MatType.CV_32FC1);
-    private readonly Mat _dilatedMask120x160 = new(ProtoHeight, ProtoWidth, MatType.CV_32FC1);
-    private readonly Mat _softMask120x160 = new(ProtoHeight, ProtoWidth, MatType.CV_32FC1);
+    private readonly Mat _rawMaskAtRvmRes = new();
+    private readonly Mat _dilatedAtRvmRes = new();
     private readonly Mat _gateAtRvmRes = new();
     private readonly Mat _emaGateAtRvmRes = new();
     private readonly Mat _dilateKernel;
@@ -55,7 +55,8 @@ internal sealed class YoloPersonGateSegmenter : IDisposable
     {
         _inputTensor = new DenseTensor<float>(_inputBuffer, [1, 3, InputHeight, InputWidth]);
         _runInputs = [NamedOnnxValue.CreateFromTensor("images", _inputTensor)];
-        _dilateKernel = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(7, 7));
+        // Minimal 3x3 ellipse at 320x192 (~6px at 1080p) preserves fine hair without opening a wide window over adjacent curtains
+        _dilateKernel = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(3, 3));
     }
 
     public bool IsLoaded => _session is not null;
@@ -176,7 +177,7 @@ internal sealed class YoloPersonGateSegmenter : IDisposable
         {
             PackBgra640x480ToYoloInput(bgra640x480);
             RunYoloMaskExtraction(bgra640x480, rvmWidth, rvmHeight);
-            MultiplyGateIntoAlpha(rvmPhaInPlace, _emaGateAtRvmRes);
+            MultiplyGateIntoAlpha(rvmPhaInPlace, _emaGateAtRvmRes, _rawMaskAtRvmRes, bgra640x480);
             return true;
         }
         catch
@@ -186,7 +187,7 @@ internal sealed class YoloPersonGateSegmenter : IDisposable
                 try
                 {
                     RunYoloMaskExtraction(bgra640x480, rvmWidth, rvmHeight);
-                    MultiplyGateIntoAlpha(rvmPhaInPlace, _emaGateAtRvmRes);
+                    MultiplyGateIntoAlpha(rvmPhaInPlace, _emaGateAtRvmRes, _rawMaskAtRvmRes, bgra640x480);
                     return true;
                 }
                 catch
@@ -411,8 +412,8 @@ internal sealed class YoloPersonGateSegmenter : IDisposable
 
                         float prob = 1.0f / (1.0f + MathF.Exp(-dot));
 
-                        // Clean probability ramp: drop faint box-edge noise (<0.28 -> 0.0), saturate confident person (>=0.62 -> 1.0)
-                        float clean = Math.Clamp((prob - 0.28f) * (1.0f / 0.34f), 0.0f, 1.0f);
+                        // Clean probability ramp: drop uncertain spill (<0.35 -> 0.0), saturate confident person (>=0.68 -> 1.0)
+                        float clean = Math.Clamp((prob - 0.35f) * (1.0f / 0.33f), 0.0f, 1.0f);
                         if (clean > rawMaskPtr[idx])
                         {
                             rawMaskPtr[idx] = clean;
@@ -422,13 +423,14 @@ internal sealed class YoloPersonGateSegmenter : IDisposable
             }
         }
 
-        // 4. Softly dilate & feather the semantic person gate (~3px ellipse + 7x7 Gaussian) so RVM's fine
-        //    hair strands around the head & ears are never clipped while curtains/chairs stay 0.000!
-        Cv2.Dilate(_rawMask120x160, _dilatedMask120x160, _dilateKernel);
-        Cv2.GaussianBlur(_dilatedMask120x160, _softMask120x160, new Size(7, 7), 1.8, 1.8);
-        Cv2.Resize(_softMask120x160, _gateAtRvmRes, new Size(targetW, targetH), 0, 0, InterpolationFlags.Linear);
+        // 4. Upscale to 320x192 FIRST, then apply a tight 3x3 hair-only dilation (~6px at 1080p) + 3x3 feather
+        //    so adjacent black curtains/chairs stay strictly outside the gate while fine hair is preserved!
+        Cv2.Resize(_rawMask120x160, _rawMaskAtRvmRes, new Size(targetW, targetH), 0, 0, InterpolationFlags.Linear);
+        Cv2.Dilate(_rawMaskAtRvmRes, _dilatedAtRvmRes, _dilateKernel);
+        Cv2.GaussianBlur(_dilatedAtRvmRes, _gateAtRvmRes, new Size(3, 3), 0.85, 0.85);
 
-        // 5. Smooth temporal EMA on the gate (0.72 curr + 0.28 prev) for zero boundary flicker
+        // 5. Per-pixel Motion-Adaptive EMA: instant 1.0 snap on real body/arm movement (|diff| >= 0.22),
+        //    fast 0.90 tracking on moderate motion (> 0.08), smooth 0.62 anti-jitter only on quiet pixels!
         if (!_hasTemporalEma || _emaGateAtRvmRes.Rows != targetH || _emaGateAtRvmRes.Cols != targetW)
         {
             _gateAtRvmRes.CopyTo(_emaGateAtRvmRes);
@@ -436,7 +438,35 @@ internal sealed class YoloPersonGateSegmenter : IDisposable
         }
         else
         {
-            Cv2.AddWeighted(_gateAtRvmRes, 0.72, _emaGateAtRvmRes, 0.28, 0.0, _emaGateAtRvmRes);
+            ApplyMotionAdaptiveEma(_gateAtRvmRes, _emaGateAtRvmRes);
+        }
+    }
+
+    private static unsafe void ApplyMotionAdaptiveEma(Mat currGate, Mat emaGate)
+    {
+        int total = currGate.Rows * currGate.Cols;
+        float* currPtr = (float*)currGate.Data;
+        float* emaPtr = (float*)emaGate.Data;
+
+        for (int i = 0; i < total; i++)
+        {
+            float c = currPtr[i];
+            float p = emaPtr[i];
+            float diff = MathF.Abs(c - p);
+
+            if (diff >= 0.22f)
+            {
+                // Instant snap on fast body/head/arm motion (0-frame lag!)
+                emaPtr[i] = c;
+            }
+            else if (diff > 0.08f)
+            {
+                emaPtr[i] = c * 0.90f + p * 0.10f;
+            }
+            else
+            {
+                emaPtr[i] = c * 0.62f + p * 0.38f;
+            }
         }
     }
 
@@ -501,15 +531,59 @@ internal sealed class YoloPersonGateSegmenter : IDisposable
         return sampled > 0 && (skinHits * 100.0 / sampled) >= 1.2;
     }
 
-    private static unsafe void MultiplyGateIntoAlpha(Mat rvmPha, Mat gate)
+    /// <summary>
+    /// Fuses RVM's fine alpha matte with YOLO's semantic person gate, applying a Dark-Background
+    /// Confidence Guard on outer fringe pixels (undilated YOLO &lt; 0.55 &amp; dark luma &lt; 52) so black
+    /// curtains/shadows directly touching the user's head or arms cannot bleed unblurred edges.
+    /// </summary>
+    private static unsafe void MultiplyGateIntoAlpha(Mat rvmPha, Mat emaGate, Mat rawYoloAtRvmRes, Mat bgra640x480)
     {
-        int total = rvmPha.Rows * rvmPha.Cols;
+        int h = rvmPha.Rows;
+        int w = rvmPha.Cols;
         float* alphaPtr = (float*)rvmPha.Data;
-        float* gatePtr = (float*)gate.Data;
+        float* gatePtr = (float*)emaGate.Data;
+        float* rawPtr = (float*)rawYoloAtRvmRes.Data;
 
-        for (int i = 0; i < total; i++)
+        int srcW = bgra640x480.Cols;
+        int srcH = bgra640x480.Rows;
+        long srcStep = bgra640x480.Step();
+        byte* srcBase = (byte*)bgra640x480.Data;
+
+        float scaleX = (float)srcW / w;
+        float scaleY = (float)srcH / h;
+
+        for (int y = 0; y < h; y++)
         {
-            alphaPtr[i] *= gatePtr[i];
+            int sy = Math.Clamp((int)((y + 0.5f) * scaleY), 0, srcH - 1);
+            byte* bgraRow = srcBase + sy * srcStep;
+            int rowBase = y * w;
+
+            for (int x = 0; x < w; x++)
+            {
+                int i = rowBase + x;
+                float g = gatePtr[i];
+                if (g <= 0.001f)
+                {
+                    alphaPtr[i] = 0.0f;
+                    continue;
+                }
+
+                float rawP = rawPtr[i];
+                if (rawP < 0.55f)
+                {
+                    int sx = Math.Clamp((int)((x + 0.5f) * scaleX), 0, srcW - 1) * 4;
+                    int luma = (29 * bgraRow[sx] + 150 * bgraRow[sx + 1] + 77 * bgraRow[sx + 2]) >> 8;
+                    if (luma < 52)
+                    {
+                        // Outer fringe pixel that is dark (black curtain / dark shadow) and weak in YOLO:
+                        // suppress aggressively so dark background objects never bleed unblurred edges!
+                        float darkWeight = Math.Clamp(rawP * (1.0f / 0.55f), 0.0f, 1.0f);
+                        g *= darkWeight * darkWeight;
+                    }
+                }
+
+                alphaPtr[i] *= g;
+            }
         }
     }
 
@@ -550,8 +624,8 @@ internal sealed class YoloPersonGateSegmenter : IDisposable
         _session?.Dispose();
         _session = null;
         _rawMask120x160.Dispose();
-        _dilatedMask120x160.Dispose();
-        _softMask120x160.Dispose();
+        _rawMaskAtRvmRes.Dispose();
+        _dilatedAtRvmRes.Dispose();
         _gateAtRvmRes.Dispose();
         _emaGateAtRvmRes.Dispose();
         _dilateKernel.Dispose();
